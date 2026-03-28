@@ -45,7 +45,16 @@ export default function TeamRoom() {
         const cp = playersRes.data?.find((p) => p.id === roomRes.data.current_player_id);
         if (cp && cp.status === "bidding") {
           setCurrentPlayer(cp);
-          setTimerActive(true);
+          // Restore timer from timer_end_at
+          const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
+          const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+          if (remaining > 0) {
+            setTimeLeft(remaining);
+            setTimerActive(true);
+          } else {
+            setTimeLeft(0);
+            setTimerActive(false);
+          }
         } else {
           setCurrentPlayer(null);
           setTimerActive(false);
@@ -72,7 +81,6 @@ export default function TeamRoom() {
       .channel(`team-room-${roomId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => {
         fetchData();
-        setTimeLeft(room?.timer_duration || 15);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => fetchData())
