@@ -6,18 +6,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { LogOut, Plus, ArrowRight } from "lucide-react";
+import { Plus, ArrowRight } from "lucide-react";
 
 function generateCode() {
   return Math.random().toString(36).substring(2, 8).toUpperCase();
 }
 
 export default function Dashboard() {
-  const { user, signOut } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [roomName, setRoomName] = useState("");
+  const [adminName, setAdminName] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [teamName, setTeamName] = useState("");
+  const [teamEmoji, setTeamEmoji] = useState("🏏");
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
 
@@ -52,7 +54,7 @@ export default function Dashboard() {
         .select()
         .eq("code", joinCode.toUpperCase())
         .single();
-      if (roomErr || !room) throw new Error("Room not found");
+      if (roomErr || !room) throw new Error("Room not found. Check the code and try again.");
 
       // Check if already joined
       const { data: existing } = await supabase
@@ -65,7 +67,12 @@ export default function Dashboard() {
       if (!existing) {
         const { error: teamErr } = await supabase
           .from("teams")
-          .insert({ room_id: room.id, user_id: user.id, name: teamName || "My Team" });
+          .insert({
+            room_id: room.id,
+            user_id: user.id,
+            name: teamName || "My Team",
+            logo_emoji: teamEmoji,
+          });
         if (teamErr) throw teamErr;
       }
 
@@ -77,31 +84,23 @@ export default function Dashboard() {
     }
   };
 
+  const emojis = ["🏏", "🦁", "🐯", "👑", "⚡", "🔥", "💎", "🦅"];
+
   return (
     <div className="min-h-screen stadium-gradient">
-      <header className="border-b border-border/50 px-6 py-4 flex items-center justify-between">
-        <h1 className="font-display text-xl font-bold text-neon-green tracking-wider">
+      <header className="border-b border-border/50 px-6 py-5 text-center">
+        <h1 className="font-display text-2xl font-bold text-neon-green tracking-wider text-glow-green">
           CRICKET AUCTION
         </h1>
-        <Button variant="ghost" size="sm" onClick={signOut}>
-          <LogOut className="w-4 h-4 mr-2" /> Sign Out
-        </Button>
+        <p className="text-muted-foreground text-sm mt-1">Create or join a live auction room</p>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 py-12 space-y-8">
-        <div className="text-center animate-fade-in-up">
-          <h2 className="text-2xl font-display font-bold text-foreground tracking-wide">
-            WELCOME TO THE AUCTION
-          </h2>
-          <p className="text-muted-foreground mt-2">Create or join an auction room</p>
-        </div>
-
+      <main className="max-w-2xl mx-auto px-4 py-8 space-y-6">
         <div className="grid md:grid-cols-2 gap-6">
           {/* Create Room */}
           <form
             onSubmit={handleCreateRoom}
             className="scoreboard-border rounded-xl p-6 space-y-4 animate-fade-in-up"
-            style={{ animationDelay: "100ms" }}
           >
             <div className="flex items-center gap-2 mb-2">
               <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
@@ -112,7 +111,17 @@ export default function Dashboard() {
               </h3>
             </div>
             <div className="space-y-2">
-              <Label className="text-foreground/80">Room Name</Label>
+              <Label className="text-foreground/80 text-sm">Your Name</Label>
+              <Input
+                value={adminName}
+                onChange={(e) => setAdminName(e.target.value)}
+                placeholder="Auctioneer name"
+                required
+                className="bg-muted border-border"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-foreground/80 text-sm">Room Name</Label>
               <Input
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
@@ -130,7 +139,7 @@ export default function Dashboard() {
           <form
             onSubmit={handleJoinRoom}
             className="scoreboard-border rounded-xl p-6 space-y-4 animate-fade-in-up"
-            style={{ animationDelay: "200ms" }}
+            style={{ animationDelay: "100ms" }}
           >
             <div className="flex items-center gap-2 mb-2">
               <div className="w-8 h-8 rounded-lg bg-secondary/10 flex items-center justify-center">
@@ -141,18 +150,18 @@ export default function Dashboard() {
               </h3>
             </div>
             <div className="space-y-2">
-              <Label className="text-foreground/80">Room Code</Label>
+              <Label className="text-foreground/80 text-sm">Room Code</Label>
               <Input
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value)}
                 placeholder="ABC123"
                 required
                 maxLength={6}
-                className="bg-muted border-border uppercase font-display tracking-widest text-center"
+                className="bg-muted border-border uppercase font-display tracking-widest text-center text-lg"
               />
             </div>
             <div className="space-y-2">
-              <Label className="text-foreground/80">Team Name</Label>
+              <Label className="text-foreground/80 text-sm">Team Name</Label>
               <Input
                 value={teamName}
                 onChange={(e) => setTeamName(e.target.value)}
@@ -160,6 +169,25 @@ export default function Dashboard() {
                 required
                 className="bg-muted border-border"
               />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-foreground/80 text-sm">Team Logo</Label>
+              <div className="flex gap-2 flex-wrap">
+                {emojis.map((e) => (
+                  <button
+                    key={e}
+                    type="button"
+                    onClick={() => setTeamEmoji(e)}
+                    className={`w-10 h-10 rounded-lg text-xl flex items-center justify-center transition-all ${
+                      teamEmoji === e
+                        ? "bg-primary/20 border border-primary/40 scale-110"
+                        : "bg-muted hover:bg-muted/80"
+                    }`}
+                  >
+                    {e}
+                  </button>
+                ))}
+              </div>
             </div>
             <Button type="submit" variant="secondary" className="w-full" disabled={joining}>
               {joining ? "Joining..." : "JOIN AUCTION"}
