@@ -60,7 +60,22 @@ export default function AdminRoom() {
 
     if (roomRes.data?.current_player_id && playersRes.data) {
       const cp = playersRes.data.find((p) => p.id === roomRes.data.current_player_id);
-      setCurrentPlayer(cp || null);
+      if (cp && cp.status === "bidding") {
+        setCurrentPlayer(cp);
+        // Restore timer from timer_end_at
+        const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
+        const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+        if (remaining > 0) {
+          setTimeLeft(remaining);
+          setTimerActive(true);
+        } else if (endAt > 0) {
+          // Timer already expired while admin was away — don't auto-sell, let admin decide
+          setTimeLeft(0);
+          setTimerActive(false);
+        }
+      } else {
+        setCurrentPlayer(cp || null);
+      }
     }
   }, [roomId]);
 
@@ -70,9 +85,13 @@ export default function AdminRoom() {
     if (!roomId) return;
     const channel = supabase
       .channel(`admin-room-${roomId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => {
+      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, async () => {
+        const duration = room?.timer_duration || 15;
+        const timerEndAt = new Date(Date.now() + duration * 1000).toISOString();
+        // Reset timer on new bid
+        await supabase.from("rooms").update({ timer_end_at: timerEndAt } as any).eq("id", roomId);
+        setTimeLeft(duration);
         fetchData();
-        setTimeLeft((prev) => room?.timer_duration || 15);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => fetchData())
@@ -120,7 +139,7 @@ export default function AdminRoom() {
       toast.info(`${currentPlayer.name} goes unsold`);
     }
 
-    await supabase.from("rooms").update({ current_player_id: null }).eq("id", roomId);
+    await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null } as any).eq("id", roomId);
     setCurrentPlayer(null);
     setTimerActive(false);
     fetchData();
@@ -157,10 +176,12 @@ export default function AdminRoom() {
 
   const startBidding = async (player: Player) => {
     if (!roomId) return;
+    const duration = room?.timer_duration || 15;
+    const timerEndAt = new Date(Date.now() + duration * 1000).toISOString();
     await supabase.from("players").update({ status: "bidding" }).eq("id", player.id);
-    await supabase.from("rooms").update({ current_player_id: player.id, status: "live" }).eq("id", roomId);
+    await supabase.from("rooms").update({ current_player_id: player.id, status: "live", timer_end_at: timerEndAt } as any).eq("id", roomId);
     setCurrentPlayer({ ...player, status: "bidding" });
-    setTimeLeft(room?.timer_duration || 15);
+    setTimeLeft(duration);
     setTimerActive(true);
     fetchData();
   };
@@ -168,7 +189,7 @@ export default function AdminRoom() {
   const skipPlayer = async () => {
     if (!currentPlayer || !roomId) return;
     await supabase.from("players").update({ status: "skipped" }).eq("id", currentPlayer.id);
-    await supabase.from("rooms").update({ current_player_id: null }).eq("id", roomId);
+    await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null } as any).eq("id", roomId);
     setCurrentPlayer(null);
     setTimerActive(false);
     toast.info("Player skipped");
