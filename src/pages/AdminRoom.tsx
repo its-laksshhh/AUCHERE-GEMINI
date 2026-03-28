@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
-import { Plus, Play, Pause, SkipForward, RotateCcw, Users, Copy } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Plus, Play, Pause, SkipForward, Users, Copy, Gavel, Settings, Trophy, Trash2 } from "lucide-react";
 import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
 import BidLog from "@/components/auction/BidLog";
@@ -28,11 +29,17 @@ export default function AdminRoom() {
   const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
   const [activeSlot, setActiveSlot] = useState(1);
 
-  // Add player form
+  // Slot creation
+  const [newSlotName, setNewSlotName] = useState("");
+  const [newSlotBase, setNewSlotBase] = useState("200");
+
+  // Add player to slot
   const [newPlayerName, setNewPlayerName] = useState("");
-  const [newPlayerBase, setNewPlayerBase] = useState("200");
-  const [newPlayerSlot, setNewPlayerSlot] = useState("1");
   const [newPlayerCategory, setNewPlayerCategory] = useState("Batsman");
+
+  // Budget editing
+  const [editingBudget, setEditingBudget] = useState<string | null>(null);
+  const [budgetValue, setBudgetValue] = useState("");
 
   // Timer
   const [timerActive, setTimerActive] = useState(false);
@@ -57,25 +64,22 @@ export default function AdminRoom() {
     }
   }, [roomId]);
 
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
-  // Real-time subscriptions
   useEffect(() => {
     if (!roomId) return;
-
     const channel = supabase
       .channel(`admin-room-${roomId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => {
+        fetchData();
+        setTimeLeft((prev) => room?.timer_duration || 15);
+      })
       .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .subscribe();
-
     return () => { supabase.removeChannel(channel); };
-  }, [roomId, fetchData]);
+  }, [roomId, fetchData, room?.timer_duration]);
 
-  // Timer countdown
   useEffect(() => {
     if (!timerActive || timeLeft <= 0) return;
     const interval = setInterval(() => {
@@ -122,19 +126,32 @@ export default function AdminRoom() {
     fetchData();
   };
 
-  const handleAddPlayer = async (e: React.FormEvent) => {
+  const handleAddSlotWithPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!roomId) return;
+    if (!roomId || !newPlayerName) return;
     const { error } = await supabase.from("players").insert({
       room_id: roomId,
       name: newPlayerName,
-      base_price: parseInt(newPlayerBase),
-      slot: parseInt(newPlayerSlot),
+      base_price: parseInt(newSlotBase) || 200,
+      slot: activeSlot,
       category: newPlayerCategory,
     });
     if (error) { toast.error(error.message); return; }
-    toast.success("Player added");
+    toast.success("Player added to Slot " + activeSlot);
     setNewPlayerName("");
+    fetchData();
+  };
+
+  const handleCreateSlot = () => {
+    const maxSlot = players.length > 0 ? Math.max(...players.map((p) => p.slot)) : 0;
+    const nextSlot = maxSlot + 1;
+    setActiveSlot(nextSlot);
+    toast.success(`Slot ${nextSlot} created. Add players below.`);
+  };
+
+  const deletePlayer = async (playerId: string) => {
+    await supabase.from("players").delete().eq("id", playerId);
+    toast.success("Player removed");
     fetchData();
   };
 
@@ -160,9 +177,19 @@ export default function AdminRoom() {
 
   const reAuction = async (player: Player) => {
     await supabase.from("players").update({ status: "unsold", sold_to_team_id: null, sold_price: null }).eq("id", player.id);
-    // Delete old bids for this player
     await supabase.from("bids").delete().eq("player_id", player.id);
     toast.info(`${player.name} returned to pool`);
+    fetchData();
+  };
+
+  const updateTeamBudget = async (teamId: string, newBudget: number) => {
+    const team = teams.find((t) => t.id === teamId);
+    if (!team) return;
+    const spent = team.budget - team.remaining_budget;
+    const newRemaining = Math.max(0, newBudget - spent);
+    await supabase.from("teams").update({ budget: newBudget, remaining_budget: newRemaining }).eq("id", teamId);
+    toast.success("Budget updated");
+    setEditingBudget(null);
     fetchData();
   };
 
@@ -175,82 +202,108 @@ export default function AdminRoom() {
 
   const slots = [...new Set(players.map((p) => p.slot))].sort();
   const slotPlayers = players.filter((p) => p.slot === activeSlot);
+  const slotBasePrice = slotPlayers.length > 0 ? slotPlayers[0].base_price : parseInt(newSlotBase) || 200;
   const currentBids = currentPlayer ? bids.filter((b) => b.player_id === currentPlayer.id) : [];
   const highestBid = currentBids.length > 0 ? currentBids.reduce((max, b) => (b.amount > max.amount ? b : max), currentBids[0]) : null;
+  const soldPlayers = players.filter((p) => p.status === "sold");
 
-  if (!room) return <div className="min-h-screen stadium-gradient flex items-center justify-center text-muted-foreground">Loading...</div>;
+  if (!room) return (
+    <div className="min-h-screen stadium-gradient flex items-center justify-center text-muted-foreground">
+      <div className="font-display text-primary text-glow-green tracking-widest animate-pulse">Loading...</div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen stadium-gradient">
+    <div className="min-h-screen stadium-gradient flex flex-col">
       {/* Header */}
-      <header className="border-b border-border/50 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <h1 className="font-display text-lg font-bold text-neon-green tracking-wider">{room.name}</h1>
-          <button onClick={copyCode} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-muted text-sm font-display tracking-widest text-muted-foreground hover:text-foreground transition-colors">
-            <Copy className="w-3.5 h-3.5" />
+      <header className="border-b border-border/50 px-4 py-3 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <h1 className="font-display text-base font-bold text-neon-green tracking-wider truncate">{room.name}</h1>
+          <button onClick={copyCode} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted text-xs font-display tracking-widest text-muted-foreground hover:text-foreground transition-colors shrink-0">
+            <Copy className="w-3 h-3" />
             {room.code}
           </button>
         </div>
-        <div className="flex items-center gap-3 text-sm text-muted-foreground">
-          <Users className="w-4 h-4" />
-          {teams.length} teams
+        <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
+          <Users className="w-3.5 h-3.5" />
+          {teams.length}
         </div>
       </header>
 
-      <div className="grid lg:grid-cols-[1fr_320px] gap-0 h-[calc(100vh-57px)]">
-        {/* Main area */}
-        <div className="overflow-y-auto p-4 space-y-6">
-          {/* Live Auction Panel */}
-          {currentPlayer && (
-            <div className="scoreboard-border rounded-xl p-6 glow-green animate-fade-in-up">
-              <div className="flex items-start justify-between mb-4">
+      <Tabs defaultValue="auction" className="flex-1 flex flex-col overflow-hidden">
+        <TabsList className="shrink-0 mx-4 mt-3 bg-muted/50 border border-border/50">
+          <TabsTrigger value="auction" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Gavel className="w-3.5 h-3.5" /> Auction
+          </TabsTrigger>
+          <TabsTrigger value="slots" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Settings className="w-3.5 h-3.5" /> Slots
+          </TabsTrigger>
+          <TabsTrigger value="teams" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Users className="w-3.5 h-3.5" /> Teams
+          </TabsTrigger>
+          <TabsTrigger value="results" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Trophy className="w-3.5 h-3.5" /> Results
+          </TabsTrigger>
+        </TabsList>
+
+        {/* Auction Tab */}
+        <TabsContent value="auction" className="flex-1 overflow-y-auto p-4 space-y-4 mt-0">
+          {currentPlayer ? (
+            <div className="scoreboard-border rounded-xl p-5 glow-green animate-fade-in-up">
+              <div className="flex items-start justify-between mb-3">
                 <div>
-                  <p className="text-xs font-display tracking-widest text-primary/70 mb-1">NOW BIDDING</p>
-                  <h2 className="text-2xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
-                  <p className="text-sm text-muted-foreground mt-1">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
+                  <p className="text-[10px] font-display tracking-widest text-primary/70 mb-1">NOW BIDDING</p>
+                  <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
                 </div>
                 <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
               </div>
 
-              <div className="flex items-center gap-6 mt-4">
+              <div className="flex items-center gap-5 mt-3">
                 <div>
-                  <p className="text-xs text-muted-foreground font-display tracking-wider">CURRENT BID</p>
-                  <p className="text-3xl font-display font-bold text-secondary text-glow-gold tabular-nums">
+                  <p className="text-[10px] text-muted-foreground font-display tracking-wider">CURRENT BID</p>
+                  <p className="text-2xl font-display font-bold text-secondary text-glow-gold tabular-nums">
                     ₹{highestBid ? highestBid.amount : currentPlayer.base_price}L
                   </p>
                 </div>
                 {highestBid && (
                   <div>
-                    <p className="text-xs text-muted-foreground font-display tracking-wider">HIGHEST BIDDER</p>
-                    <p className="text-lg font-semibold text-neon-green">
+                    <p className="text-[10px] text-muted-foreground font-display tracking-wider">HIGHEST BIDDER</p>
+                    <p className="text-base font-semibold text-neon-green">
                       {teams.find((t) => t.id === highestBid.team_id)?.name || "Unknown"}
                     </p>
                   </div>
                 )}
               </div>
 
-              <div className="flex gap-2 mt-6">
+              <div className="flex gap-2 mt-5 flex-wrap">
                 <Button variant="destructive" size="sm" onClick={skipPlayer}>
-                  <SkipForward className="w-4 h-4 mr-1" /> Skip
+                  <SkipForward className="w-3.5 h-3.5 mr-1" /> Skip
                 </Button>
                 <Button variant="outline" size="sm" onClick={handleTimerEnd}>
                   Sell Now
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => { setTimerActive(!timerActive); }}>
-                  {timerActive ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                <Button variant="outline" size="sm" onClick={() => setTimerActive(!timerActive)}>
+                  {timerActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 </Button>
               </div>
             </div>
+          ) : (
+            <div className="scoreboard-border rounded-xl p-6 text-center">
+              <p className="font-display text-sm text-muted-foreground tracking-wider">
+                {room.status === "lobby" ? "SELECT A PLAYER TO START BIDDING" : "SELECT NEXT PLAYER"}
+              </p>
+            </div>
           )}
 
-          {/* Slot Tabs */}
+          {/* Slot selection & player cards */}
           <div>
-            <div className="flex items-center gap-2 mb-4">
+            <div className="flex items-center gap-2 mb-3 flex-wrap">
               {slots.map((s) => (
                 <button
                   key={s}
                   onClick={() => setActiveSlot(s)}
-                  className={`px-4 py-2 rounded-lg text-sm font-display tracking-wider transition-all ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-display tracking-wider transition-all ${
                     activeSlot === s
                       ? "bg-primary/10 text-primary border border-primary/30"
                       : "bg-muted text-muted-foreground hover:text-foreground"
@@ -259,12 +312,9 @@ export default function AdminRoom() {
                   SLOT {s}
                 </button>
               ))}
-              {slots.length === 0 && (
-                <p className="text-sm text-muted-foreground">No players added yet</p>
-              )}
+              {slots.length === 0 && <p className="text-xs text-muted-foreground">No slots yet. Go to Slots tab to add players.</p>}
             </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {slotPlayers.map((player) => (
                 <PlayerCard
                   key={player.id}
@@ -279,30 +329,55 @@ export default function AdminRoom() {
             </div>
           </div>
 
-          {/* Add Player Form */}
-          <form onSubmit={handleAddPlayer} className="scoreboard-border rounded-xl p-5">
-            <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-4 flex items-center gap-2">
-              <Plus className="w-4 h-4" /> ADD PLAYER
-            </h3>
-            <div className="grid sm:grid-cols-4 gap-3">
+          {/* Bid Log */}
+          <div>
+            <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">BID LOG</h3>
+            <BidLog bids={bids.slice(0, 15)} teams={teams} players={players} />
+          </div>
+        </TabsContent>
+
+        {/* Slots Tab - Create slots and add players */}
+        <TabsContent value="slots" className="flex-1 overflow-y-auto p-4 space-y-4 mt-0">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-xs tracking-widest text-muted-foreground">MANAGE SLOTS</h3>
+            <Button variant="neon" size="sm" onClick={handleCreateSlot} className="text-xs">
+              <Plus className="w-3.5 h-3.5 mr-1" /> New Slot
+            </Button>
+          </div>
+
+          {/* Slot tabs */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {(slots.length > 0 ? slots : [activeSlot]).map((s) => (
+              <button
+                key={s}
+                onClick={() => setActiveSlot(s)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-display tracking-wider transition-all ${
+                  activeSlot === s
+                    ? "bg-primary/10 text-primary border border-primary/30"
+                    : "bg-muted text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                SLOT {s} ({players.filter((p) => p.slot === s).length})
+              </button>
+            ))}
+          </div>
+
+          {/* Add player to current slot */}
+          <form onSubmit={handleAddSlotWithPlayer} className="scoreboard-border rounded-xl p-4 space-y-3">
+            <h4 className="font-display text-xs tracking-widest text-muted-foreground flex items-center gap-2">
+              <Plus className="w-3.5 h-3.5" /> ADD PLAYER TO SLOT {activeSlot}
+            </h4>
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs text-foreground/70">Name</Label>
-                <Input value={newPlayerName} onChange={(e) => setNewPlayerName(e.target.value)} required className="bg-muted border-border mt-1" placeholder="Virat K." />
-              </div>
-              <div>
-                <Label className="text-xs text-foreground/70">Base Price</Label>
-                <Input value={newPlayerBase} onChange={(e) => setNewPlayerBase(e.target.value)} type="number" className="bg-muted border-border mt-1" />
-              </div>
-              <div>
-                <Label className="text-xs text-foreground/70">Slot</Label>
-                <Input value={newPlayerSlot} onChange={(e) => setNewPlayerSlot(e.target.value)} type="number" min="1" className="bg-muted border-border mt-1" />
+                <Label className="text-xs text-foreground/70">Player Name</Label>
+                <Input value={newPlayerName} onChange={(e) => setNewPlayerName(e.target.value)} required className="bg-muted border-border mt-1 text-sm" placeholder="Virat K." />
               </div>
               <div>
                 <Label className="text-xs text-foreground/70">Category</Label>
                 <select
                   value={newPlayerCategory}
                   onChange={(e) => setNewPlayerCategory(e.target.value)}
-                  className="w-full h-10 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm"
+                  className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm"
                 >
                   <option>Batsman</option>
                   <option>Bowler</option>
@@ -311,23 +386,135 @@ export default function AdminRoom() {
                 </select>
               </div>
             </div>
-            <Button type="submit" variant="neon" size="sm" className="mt-3">Add Player</Button>
+            <div>
+              <Label className="text-xs text-foreground/70">Base Price (common for slot)</Label>
+              <Input value={newSlotBase} onChange={(e) => setNewSlotBase(e.target.value)} type="number" min="1" className="bg-muted border-border mt-1 text-sm w-40" />
+            </div>
+            <Button type="submit" variant="neon" size="sm" className="text-xs">Add Player</Button>
           </form>
-        </div>
 
-        {/* Right sidebar */}
-        <div className="border-l border-border/50 overflow-y-auto">
-          <div className="p-4 space-y-4">
-            <h3 className="font-display text-xs tracking-widest text-muted-foreground">TEAMS</h3>
-            {teams.map((team) => (
-              <TeamPanel key={team.id} team={team} players={players.filter((p) => p.sold_to_team_id === team.id)} />
+          {/* Players in current slot */}
+          <div className="space-y-2">
+            {slotPlayers.map((p) => (
+              <div key={p.id} className="scoreboard-border rounded-lg p-3 flex items-center justify-between">
+                <div>
+                  <span className="text-sm font-medium text-foreground">{p.name}</span>
+                  <span className="text-xs text-muted-foreground ml-2">{p.category}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-display text-secondary tabular-nums">₹{p.base_price}L</span>
+                  {p.status === "unsold" && (
+                    <Button variant="ghost" size="sm" onClick={() => deletePlayer(p.id)} className="h-7 w-7 p-0 text-destructive/60 hover:text-destructive">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                </div>
+              </div>
             ))}
-
-            <h3 className="font-display text-xs tracking-widest text-muted-foreground mt-6">BID LOG</h3>
-            <BidLog bids={bids.slice(0, 20)} teams={teams} players={players} />
+            {slotPlayers.length === 0 && (
+              <p className="text-sm text-muted-foreground text-center py-4">No players in this slot yet</p>
+            )}
           </div>
-        </div>
-      </div>
+        </TabsContent>
+
+        {/* Teams Tab */}
+        <TabsContent value="teams" className="flex-1 overflow-y-auto p-4 space-y-3 mt-0">
+          <h3 className="font-display text-xs tracking-widest text-muted-foreground">TEAMS ({teams.length})</h3>
+          {teams.map((team) => (
+            <div key={team.id} className="space-y-2">
+              <TeamPanel team={team} players={players.filter((p) => p.sold_to_team_id === team.id)} />
+              <div className="flex items-center gap-2 px-1">
+                {editingBudget === team.id ? (
+                  <>
+                    <Input
+                      type="number"
+                      value={budgetValue}
+                      onChange={(e) => setBudgetValue(e.target.value)}
+                      className="bg-muted border-border text-sm h-8 w-32"
+                      placeholder="New budget"
+                    />
+                    <Button size="sm" variant="neon" className="h-8 text-xs" onClick={() => updateTeamBudget(team.id, parseInt(budgetValue))}>
+                      Save
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setEditingBudget(null)}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs text-muted-foreground"
+                    onClick={() => { setEditingBudget(team.id); setBudgetValue(String(team.budget)); }}
+                  >
+                    Edit Budget
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+          {teams.length === 0 && <p className="text-sm text-muted-foreground text-center py-8">No teams have joined yet. Share the room code!</p>}
+        </TabsContent>
+
+        {/* Results Tab */}
+        <TabsContent value="results" className="flex-1 overflow-y-auto p-4 mt-0">
+          <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">AUCTION RESULTS</h3>
+          {soldPlayers.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-8">No players sold yet</p>
+          ) : (
+            <div className="scoreboard-border rounded-xl overflow-hidden">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border/50 text-muted-foreground">
+                    <th className="text-left p-3 font-medium text-xs font-display tracking-wider">Player</th>
+                    <th className="text-left p-3 font-medium text-xs font-display tracking-wider">Team</th>
+                    <th className="text-right p-3 font-medium text-xs font-display tracking-wider">Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {soldPlayers.map((p) => {
+                    const team = teams.find((t) => t.id === p.sold_to_team_id);
+                    return (
+                      <tr key={p.id} className="border-b border-border/30 last:border-0">
+                        <td className="p-3">
+                          <div className="font-medium text-foreground">{p.name}</div>
+                          <div className="text-xs text-muted-foreground">{p.category}</div>
+                        </td>
+                        <td className="p-3 text-foreground/80">{team?.logo_emoji} {team?.name}</td>
+                        <td className="p-3 text-right font-display font-bold text-secondary tabular-nums">₹{p.sold_price}L</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Team summary */}
+          <h3 className="font-display text-xs tracking-widest text-muted-foreground mt-6 mb-3">TEAM SUMMARY</h3>
+          <div className="space-y-2">
+            {teams.map((team) => {
+              const teamPlayers = players.filter((p) => p.sold_to_team_id === team.id);
+              const spent = team.budget - team.remaining_budget;
+              return (
+                <div key={team.id} className="scoreboard-border rounded-lg p-3 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg">{team.logo_emoji}</span>
+                    <div>
+                      <p className="text-sm font-medium text-foreground">{team.name}</p>
+                      <p className="text-xs text-muted-foreground">{teamPlayers.length} players</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-display font-bold text-secondary tabular-nums">₹{spent}L spent</p>
+                    <p className="text-xs text-muted-foreground">₹{team.remaining_budget}L left</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

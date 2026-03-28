@@ -10,6 +10,8 @@ import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
 import BidLog from "@/components/auction/BidLog";
 import AuctionTimer from "@/components/auction/AuctionTimer";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Gavel, Users, Trophy } from "lucide-react";
 
 type Room = Tables<"rooms">;
 type Player = Tables<"players">;
@@ -64,14 +66,13 @@ export default function TeamRoom() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
-  // Real-time
   useEffect(() => {
     if (!roomId) return;
     const channel = supabase
       .channel(`team-room-${roomId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => {
         fetchData();
-        setTimeLeft((prev) => room?.timer_duration || 15); // Reset timer on new bid
+        setTimeLeft(room?.timer_duration || 15);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => fetchData())
@@ -80,7 +81,6 @@ export default function TeamRoom() {
     return () => { supabase.removeChannel(channel); };
   }, [roomId, fetchData, room?.timer_duration]);
 
-  // Timer
   useEffect(() => {
     if (!timerActive || timeLeft <= 0) return;
     const interval = setInterval(() => {
@@ -95,17 +95,14 @@ export default function TeamRoom() {
       toast.error("Insufficient budget!");
       return;
     }
-
     const currentBids = bids.filter((b) => b.player_id === currentPlayer.id);
     const highest = currentBids.length > 0
       ? Math.max(...currentBids.map((b) => b.amount))
       : currentPlayer.base_price - (room?.bid_increment || 200);
-
     if (amount <= highest) {
       toast.error("Bid must be higher than current bid!");
       return;
     }
-
     const { error } = await supabase.from("bids").insert({
       room_id: roomId,
       player_id: currentPlayer.id,
@@ -123,55 +120,73 @@ export default function TeamRoom() {
   const increment = room?.bid_increment || 200;
   const nextBid = highestBid > 0 ? highestBid + increment : (currentPlayer?.base_price || 200);
   const mySquad = players.filter((p) => p.sold_to_team_id === myTeam?.id);
+  const soldPlayers = players.filter((p) => p.status === "sold");
 
-  if (!room || !myTeam) return <div className="min-h-screen stadium-gradient flex items-center justify-center text-muted-foreground">Loading...</div>;
+  if (!room || !myTeam) return (
+    <div className="min-h-screen stadium-gradient flex items-center justify-center text-muted-foreground">
+      <div className="text-center">
+        <div className="font-display text-primary text-glow-green tracking-widest animate-pulse mb-2">Loading...</div>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen stadium-gradient">
-      <header className="border-b border-border/50 px-4 py-3 flex items-center justify-between">
+    <div className="min-h-screen stadium-gradient flex flex-col">
+      <header className="border-b border-border/50 px-4 py-3 flex items-center justify-between shrink-0">
         <div>
-          <h1 className="font-display text-lg font-bold text-neon-green tracking-wider">{room.name}</h1>
-          <p className="text-xs text-muted-foreground">{myTeam.name}</p>
+          <h1 className="font-display text-base font-bold text-neon-green tracking-wider">{room.name}</h1>
+          <p className="text-xs text-muted-foreground">{myTeam.logo_emoji} {myTeam.name}</p>
         </div>
         <div className="text-right">
-          <p className="text-xs text-muted-foreground font-display tracking-wider">BUDGET</p>
-          <p className="text-xl font-display font-bold text-secondary tabular-nums">₹{myTeam.remaining_budget}L</p>
+          <p className="text-[10px] text-muted-foreground font-display tracking-wider">BUDGET</p>
+          <p className="text-lg font-display font-bold text-secondary tabular-nums">₹{myTeam.remaining_budget}L</p>
         </div>
       </header>
 
-      <div className="grid lg:grid-cols-[1fr_300px] gap-0 h-[calc(100vh-57px)]">
-        <div className="overflow-y-auto p-4 space-y-6">
-          {/* Live bidding */}
+      <Tabs defaultValue="auction" className="flex-1 flex flex-col overflow-hidden">
+        <TabsList className="shrink-0 mx-4 mt-3 bg-muted/50 border border-border/50">
+          <TabsTrigger value="auction" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Gavel className="w-3.5 h-3.5" /> Auction
+          </TabsTrigger>
+          <TabsTrigger value="teams" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Users className="w-3.5 h-3.5" /> Teams
+          </TabsTrigger>
+          <TabsTrigger value="results" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Trophy className="w-3.5 h-3.5" /> Results
+          </TabsTrigger>
+        </TabsList>
+
+        {/* Auction Tab */}
+        <TabsContent value="auction" className="flex-1 overflow-y-auto p-4 space-y-4 mt-0">
           {currentPlayer ? (
-            <div className="scoreboard-border rounded-xl p-6 glow-green animate-fade-in-up">
-              <div className="flex items-start justify-between mb-4">
+            <div className="scoreboard-border rounded-xl p-5 glow-green animate-fade-in-up">
+              <div className="flex items-start justify-between mb-3">
                 <div>
-                  <p className="text-xs font-display tracking-widest text-primary/70 mb-1">NOW BIDDING</p>
-                  <h2 className="text-2xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
-                  <p className="text-sm text-muted-foreground mt-1">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
+                  <p className="text-[10px] font-display tracking-widest text-primary/70 mb-1">NOW BIDDING</p>
+                  <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
                 </div>
                 <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
               </div>
 
-              <div className="flex items-center gap-6 mt-4 mb-6">
+              <div className="flex items-center gap-5 mt-3 mb-5">
                 <div>
-                  <p className="text-xs text-muted-foreground font-display tracking-wider">CURRENT BID</p>
-                  <p className="text-3xl font-display font-bold text-secondary text-glow-gold tabular-nums bid-pulse">
+                  <p className="text-[10px] text-muted-foreground font-display tracking-wider">CURRENT BID</p>
+                  <p className="text-2xl font-display font-bold text-secondary text-glow-gold tabular-nums bid-pulse">
                     ₹{highestBid || currentPlayer.base_price}L
                   </p>
                 </div>
                 {highestBidder && (
                   <div>
-                    <p className="text-xs text-muted-foreground font-display tracking-wider">LEADING</p>
-                    <p className={`text-lg font-semibold ${highestBidder.team_id === myTeam.id ? "text-neon-green" : "text-destructive"}`}>
+                    <p className="text-[10px] text-muted-foreground font-display tracking-wider">LEADING</p>
+                    <p className={`text-base font-semibold ${highestBidder.team_id === myTeam.id ? "text-neon-green" : "text-destructive"}`}>
                       {highestBidder.team_id === myTeam.id ? "YOU! 🎉" : teams.find((t) => t.id === highestBidder.team_id)?.name}
                     </p>
                   </div>
                 )}
               </div>
 
-              {/* Bid buttons */}
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <div className="flex gap-2 flex-wrap">
                   {[nextBid, nextBid + increment, nextBid + increment * 2].map((amount) => (
                     <Button
@@ -180,7 +195,7 @@ export default function TeamRoom() {
                       size="lg"
                       onClick={() => placeBid(amount)}
                       disabled={amount > myTeam.remaining_budget}
-                      className="flex-1 min-w-[100px]"
+                      className="flex-1 min-w-[90px] text-sm"
                     >
                       ₹{amount}L
                     </Button>
@@ -191,8 +206,8 @@ export default function TeamRoom() {
                     type="number"
                     value={customBid}
                     onChange={(e) => setCustomBid(e.target.value)}
-                    placeholder="Custom bid"
-                    className="bg-muted border-border font-display"
+                    placeholder="Custom amount"
+                    className="bg-muted border-border font-display text-sm"
                   />
                   <Button
                     variant="neon"
@@ -206,7 +221,7 @@ export default function TeamRoom() {
             </div>
           ) : (
             <div className="scoreboard-border rounded-xl p-8 text-center">
-              <p className="font-display text-lg text-muted-foreground tracking-wider">
+              <p className="font-display text-sm text-muted-foreground tracking-wider">
                 {room.status === "lobby" ? "WAITING FOR AUCTION TO START..." : "WAITING FOR NEXT PLAYER..."}
               </p>
             </div>
@@ -215,26 +230,68 @@ export default function TeamRoom() {
           {/* My Squad */}
           <div>
             <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">MY SQUAD ({mySquad.length})</h3>
-            <div className="grid sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {mySquad.map((p) => (
                 <PlayerCard key={p.id} player={p} isAdmin={false} />
               ))}
               {mySquad.length === 0 && <p className="text-sm text-muted-foreground col-span-2">No players yet</p>}
             </div>
           </div>
-        </div>
 
-        {/* Sidebar */}
-        <div className="border-l border-border/50 overflow-y-auto p-4 space-y-4">
+          {/* Bid Log */}
+          <div>
+            <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">RECENT BIDS</h3>
+            <BidLog bids={bids.slice(0, 10)} teams={teams} players={players} />
+          </div>
+        </TabsContent>
+
+        {/* Teams Tab */}
+        <TabsContent value="teams" className="flex-1 overflow-y-auto p-4 space-y-3 mt-0">
           <h3 className="font-display text-xs tracking-widest text-muted-foreground">ALL TEAMS</h3>
           {teams.map((team) => (
             <TeamPanel key={team.id} team={team} players={players.filter((p) => p.sold_to_team_id === team.id)} highlight={team.id === myTeam.id} />
           ))}
+        </TabsContent>
 
-          <h3 className="font-display text-xs tracking-widest text-muted-foreground mt-4">BID LOG</h3>
-          <BidLog bids={bids.slice(0, 15)} teams={teams} players={players} />
-        </div>
-      </div>
+        {/* Results Tab */}
+        <TabsContent value="results" className="flex-1 overflow-y-auto p-4 mt-0">
+          <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">PLAYERS BOUGHT</h3>
+          {soldPlayers.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-8">No players sold yet</p>
+          ) : (
+            <div className="scoreboard-border rounded-xl overflow-hidden">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border/50 text-muted-foreground">
+                    <th className="text-left p-3 font-medium text-xs font-display tracking-wider">Player</th>
+                    <th className="text-left p-3 font-medium text-xs font-display tracking-wider">Team</th>
+                    <th className="text-right p-3 font-medium text-xs font-display tracking-wider">Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {soldPlayers.map((p) => {
+                    const team = teams.find((t) => t.id === p.sold_to_team_id);
+                    return (
+                      <tr key={p.id} className="border-b border-border/30 last:border-0">
+                        <td className="p-3">
+                          <div className="font-medium text-foreground">{p.name}</div>
+                          <div className="text-xs text-muted-foreground">{p.category}</div>
+                        </td>
+                        <td className="p-3">
+                          <span className="text-foreground/80">{team?.logo_emoji} {team?.name}</span>
+                        </td>
+                        <td className="p-3 text-right font-display font-bold text-secondary tabular-nums">
+                          ₹{p.sold_price}L
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
