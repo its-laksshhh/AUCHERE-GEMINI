@@ -280,6 +280,9 @@ export default function AdminRoom() {
           <TabsTrigger value="results" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
             <Trophy className="w-3.5 h-3.5" /> Results
           </TabsTrigger>
+          <TabsTrigger value="settings" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            <Settings className="w-3.5 h-3.5" /> Settings
+          </TabsTrigger>
         </TabsList>
 
         {/* Auction Tab */}
@@ -292,7 +295,9 @@ export default function AdminRoom() {
                   <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
                   <p className="text-xs text-muted-foreground mt-0.5">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
                 </div>
-                <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
+                {(room as any).timer_enabled !== false && (
+                  <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
+                )}
               </div>
 
               <div className="flex items-center gap-5 mt-3">
