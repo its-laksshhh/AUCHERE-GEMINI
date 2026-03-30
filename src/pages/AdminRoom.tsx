@@ -555,6 +555,95 @@ export default function AdminRoom() {
             })}
           </div>
         </TabsContent>
+
+        {/* Settings Tab */}
+        <TabsContent value="settings" className="flex-1 overflow-y-auto p-4 space-y-6 mt-0">
+          <h3 className="font-display text-xs tracking-widest text-muted-foreground">AUCTION SETTINGS</h3>
+
+          {/* Timer Control */}
+          <div className="scoreboard-border rounded-xl p-5 space-y-4">
+            <div className="flex items-center gap-2 mb-1">
+              <Timer className="w-4 h-4 text-primary" />
+              <h4 className="font-display text-sm font-semibold text-foreground tracking-wider">TIMER CONTROL</h4>
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-foreground">Enable Timer</p>
+                <p className="text-xs text-muted-foreground">Auto-sell when timer expires</p>
+              </div>
+              <Switch
+                checked={(room as any).timer_enabled !== false}
+                onCheckedChange={(checked) => updateAuctionSetting("timer_enabled", checked)}
+              />
+            </div>
+            {(room as any).timer_enabled !== false && (
+              <div>
+                <Label className="text-xs text-foreground/70">Timer Duration (seconds)</Label>
+                <Input
+                  type="number"
+                  min="5"
+                  max="120"
+                  value={room.timer_duration}
+                  onChange={(e) => updateAuctionSetting("timer_duration", parseInt(e.target.value) || 15)}
+                  className="bg-muted border-border mt-1 text-sm w-32"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Auction Mode */}
+          <div className="scoreboard-border rounded-xl p-5 space-y-4">
+            <div className="flex items-center gap-2 mb-1">
+              <Gavel className="w-4 h-4 text-primary" />
+              <h4 className="font-display text-sm font-semibold text-foreground tracking-wider">AUCTION MODE</h4>
+            </div>
+            <div className="grid gap-3">
+              <button
+                onClick={() => updateAuctionSetting("auction_mode", "online")}
+                className={`text-left p-4 rounded-lg border transition-all ${
+                  (room as any).auction_mode !== "physical"
+                    ? "border-primary/50 bg-primary/10"
+                    : "border-border/50 bg-muted/30 hover:bg-muted/50"
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <Wifi className="w-4 h-4 text-primary" />
+                  <span className="text-sm font-semibold text-foreground">Online Mode</span>
+                </div>
+                <p className="text-xs text-muted-foreground">Team owners bid in real-time using bid buttons</p>
+              </button>
+              <button
+                onClick={() => updateAuctionSetting("auction_mode", "physical")}
+                className={`text-left p-4 rounded-lg border transition-all ${
+                  (room as any).auction_mode === "physical"
+                    ? "border-primary/50 bg-primary/10"
+                    : "border-border/50 bg-muted/30 hover:bg-muted/50"
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <Hand className="w-4 h-4 text-secondary" />
+                  <span className="text-sm font-semibold text-foreground">Physical Mode</span>
+                </div>
+                <p className="text-xs text-muted-foreground">In-person bidding — team owners enter final bid manually via custom input only</p>
+              </button>
+            </div>
+          </div>
+
+          {/* Bid Increment */}
+          <div className="scoreboard-border rounded-xl p-5 space-y-3">
+            <h4 className="font-display text-sm font-semibold text-foreground tracking-wider">BID INCREMENT</h4>
+            <div>
+              <Label className="text-xs text-foreground/70">Increment Amount (₹L)</Label>
+              <Input
+                type="number"
+                min="1"
+                value={room.bid_increment}
+                onChange={(e) => updateAuctionSetting("bid_increment", parseInt(e.target.value) || 200)}
+                className="bg-muted border-border mt-1 text-sm w-32"
+              />
+            </div>
+          </div>
+        </TabsContent>
       </Tabs>
     </div>
   );
