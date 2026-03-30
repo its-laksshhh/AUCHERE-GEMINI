@@ -87,11 +87,13 @@ export default function AdminRoom() {
     const channel = supabase
       .channel(`admin-room-${roomId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, async () => {
-        const duration = room?.timer_duration || 15;
-        const timerEndAt = new Date(Date.now() + duration * 1000).toISOString();
-        // Reset timer on new bid
-        await supabase.from("rooms").update({ timer_end_at: timerEndAt } as any).eq("id", roomId);
-        setTimeLeft(duration);
+        const timerOn = (room as any)?.timer_enabled !== false;
+        if (timerOn) {
+          const duration = room?.timer_duration || 15;
+          const timerEndAt = new Date(Date.now() + duration * 1000).toISOString();
+          await supabase.from("rooms").update({ timer_end_at: timerEndAt } as any).eq("id", roomId);
+          setTimeLeft(duration);
+        }
         fetchData();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
