@@ -45,14 +45,18 @@ export default function TeamRoom() {
         const cp = playersRes.data?.find((p) => p.id === roomRes.data.current_player_id);
         if (cp && cp.status === "bidding") {
           setCurrentPlayer(cp);
-          // Restore timer from timer_end_at
-          const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
-          const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-          if (remaining > 0) {
-            setTimeLeft(remaining);
-            setTimerActive(true);
+          const timerOn = (roomRes.data as any).timer_enabled !== false;
+          if (timerOn) {
+            const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
+            const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+            if (remaining > 0) {
+              setTimeLeft(remaining);
+              setTimerActive(true);
+            } else {
+              setTimeLeft(0);
+              setTimerActive(false);
+            }
           } else {
-            setTimeLeft(0);
             setTimerActive(false);
           }
         } else {
@@ -129,6 +133,8 @@ export default function TeamRoom() {
   const nextBid = highestBid > 0 ? highestBid + increment : (currentPlayer?.base_price || 200);
   const mySquad = players.filter((p) => p.sold_to_team_id === myTeam?.id);
   const soldPlayers = players.filter((p) => p.status === "sold");
+  const isPhysicalMode = (room as any)?.auction_mode === "physical";
+  const isTimerEnabled = (room as any)?.timer_enabled !== false;
 
   if (!room || !myTeam) return (
     <div className="min-h-screen stadium-gradient flex items-center justify-center text-muted-foreground">
@@ -174,7 +180,7 @@ export default function TeamRoom() {
                   <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
                   <p className="text-xs text-muted-foreground mt-0.5">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
                 </div>
-                <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
+                {isTimerEnabled && <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />}
               </div>
 
               <div className="flex items-center gap-5 mt-3 mb-5">
@@ -195,26 +201,28 @@ export default function TeamRoom() {
               </div>
 
               <div className="space-y-2">
-                <div className="flex gap-2 flex-wrap">
-                  {[nextBid, nextBid + increment, nextBid + increment * 2].map((amount) => (
-                    <Button
-                      key={amount}
-                      variant="bid"
-                      size="lg"
-                      onClick={() => placeBid(amount)}
-                      disabled={amount > myTeam.remaining_budget}
-                      className="flex-1 min-w-[90px] text-sm"
-                    >
-                      ₹{amount}L
-                    </Button>
-                  ))}
-                </div>
+                {!isPhysicalMode && (
+                  <div className="flex gap-2 flex-wrap">
+                    {[nextBid, nextBid + increment, nextBid + increment * 2].map((amount) => (
+                      <Button
+                        key={amount}
+                        variant="bid"
+                        size="lg"
+                        onClick={() => placeBid(amount)}
+                        disabled={amount > myTeam.remaining_budget}
+                        className="flex-1 min-w-[90px] text-sm"
+                      >
+                        ₹{amount}L
+                      </Button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <Input
                     type="number"
                     value={customBid}
                     onChange={(e) => setCustomBid(e.target.value)}
-                    placeholder="Custom amount"
+                    placeholder={isPhysicalMode ? "Enter final bid amount" : "Custom amount"}
                     className="bg-muted border-border font-display text-sm"
                   />
                   <Button
@@ -225,6 +233,11 @@ export default function TeamRoom() {
                     BID
                   </Button>
                 </div>
+                {isPhysicalMode && (
+                  <p className="text-xs text-muted-foreground text-center mt-1">
+                    Physical mode — enter the final agreed bid amount
+                  </p>
+                )}
               </div>
             </div>
           ) : (

@@ -147,6 +147,7 @@ export type Database = {
       rooms: {
         Row: {
           admin_id: string
+          auction_mode: string
           bid_increment: number
           code: string
           created_at: string
@@ -155,11 +156,13 @@ export type Database = {
           name: string
           status: string
           timer_duration: number
+          timer_enabled: boolean
           timer_end_at: string | null
           updated_at: string
         }
         Insert: {
           admin_id: string
+          auction_mode?: string
           bid_increment?: number
           code: string
           created_at?: string
@@ -168,11 +171,13 @@ export type Database = {
           name: string
           status?: string
           timer_duration?: number
+          timer_enabled?: boolean
           timer_end_at?: string | null
           updated_at?: string
         }
         Update: {
           admin_id?: string
+          auction_mode?: string
           bid_increment?: number
           code?: string
           created_at?: string
@@ -181,6 +186,7 @@ export type Database = {
           name?: string
           status?: string
           timer_duration?: number
+          timer_enabled?: boolean
           timer_end_at?: string | null
           updated_at?: string
         }
