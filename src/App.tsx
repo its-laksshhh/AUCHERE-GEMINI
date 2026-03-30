@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/AuthContext";
+import CreditBanner from "./components/CreditBanner";
 import Index from "./pages/Index.tsx";
 import AdminRoom from "./pages/AdminRoom.tsx";
 import TeamRoom from "./pages/TeamRoom.tsx";
@@ -14,6 +15,7 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Sonner />
+      <CreditBanner />
       <BrowserRouter>
         <AuthProvider>
           <Routes>
