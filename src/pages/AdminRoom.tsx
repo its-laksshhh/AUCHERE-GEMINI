@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -29,9 +29,9 @@ export default function AdminRoom() {
   const [bids, setBids] = useState<Bid[]>([]);
   const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
   const [activeSlot, setActiveSlot] = useState(1);
+  const [actionInProgress, setActionInProgress] = useState(false);
 
   // Slot creation
-  const [newSlotName, setNewSlotName] = useState("");
   const [newSlotBase, setNewSlotBase] = useState("200");
 
   // Add player to slot
@@ -45,6 +45,17 @@ export default function AdminRoom() {
   // Timer
   const [timerActive, setTimerActive] = useState(false);
   const [timeLeft, setTimeLeft] = useState(15);
+
+  // Refs for stable access in callbacks
+  const roomRef = useRef<Room | null>(null);
+  const bidsRef = useRef<Bid[]>([]);
+  const teamsRef = useRef<Team[]>([]);
+  const currentPlayerRef = useRef<Player | null>(null);
+
+  useEffect(() => { roomRef.current = room; }, [room]);
+  useEffect(() => { bidsRef.current = bids; }, [bids]);
+  useEffect(() => { teamsRef.current = teams; }, [teams]);
+  useEffect(() => { currentPlayerRef.current = currentPlayer; }, [currentPlayer]);
 
   const fetchData = useCallback(async () => {
     if (!roomId) return;
@@ -63,72 +74,88 @@ export default function AdminRoom() {
       const cp = playersRes.data.find((p) => p.id === roomRes.data.current_player_id);
       if (cp && cp.status === "bidding") {
         setCurrentPlayer(cp);
-        // Restore timer from timer_end_at
-        const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
-        const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-        if (remaining > 0) {
-          setTimeLeft(remaining);
-          setTimerActive(true);
-        } else if (endAt > 0) {
-          // Timer already expired while admin was away — don't auto-sell, let admin decide
-          setTimeLeft(0);
+        if (roomRes.data.timer_enabled) {
+          const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
+          const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+          if (remaining > 0) {
+            setTimeLeft(remaining);
+            setTimerActive(true);
+          } else if (endAt > 0) {
+            setTimeLeft(0);
+            setTimerActive(false);
+          }
+        } else {
           setTimerActive(false);
         }
       } else {
         setCurrentPlayer(cp || null);
+        setTimerActive(false);
       }
+    } else {
+      setCurrentPlayer(null);
+      setTimerActive(false);
     }
   }, [roomId]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  // Realtime subscriptions
   useEffect(() => {
     if (!roomId) return;
     const channel = supabase
       .channel(`admin-room-${roomId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, async () => {
-        const timerOn = (room as any)?.timer_enabled !== false;
-        if (timerOn) {
-          const duration = room?.timer_duration || 15;
+        // Reset timer on new bid using ref for fresh room state
+        const currentRoom = roomRef.current;
+        if (currentRoom?.timer_enabled) {
+          const duration = currentRoom.timer_duration || 15;
           const timerEndAt = new Date(Date.now() + duration * 1000).toISOString();
-          await supabase.from("rooms").update({ timer_end_at: timerEndAt } as any).eq("id", roomId);
+          await supabase.from("rooms").update({ timer_end_at: timerEndAt }).eq("id", roomId);
           setTimeLeft(duration);
+          setTimerActive(true);
         }
         fetchData();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => fetchData())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [roomId, fetchData, room?.timer_duration]);
+  }, [roomId, fetchData]);
 
+  // Timer countdown
   useEffect(() => {
     if (!timerActive || timeLeft <= 0) return;
     const interval = setInterval(() => {
       setTimeLeft((t) => {
         if (t <= 1) {
           setTimerActive(false);
-          handleTimerEnd();
+          // Use setTimeout to avoid calling async in setState
+          setTimeout(() => handleTimerEnd(), 0);
           return 0;
         }
         return t - 1;
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [timerActive, timeLeft]);
+  }, [timerActive]);
 
   const handleTimerEnd = async () => {
-    if (!currentPlayer || !roomId) return;
-    const playerBids = bids.filter((b) => b.player_id === currentPlayer.id);
+    const cp = currentPlayerRef.current;
+    const currentBids = bidsRef.current;
+    const currentTeams = teamsRef.current;
+    if (!cp || !roomId) return;
+
+    const playerBids = currentBids.filter((b) => b.player_id === cp.id);
     if (playerBids.length > 0) {
       const highest = playerBids.reduce((max, b) => (b.amount > max.amount ? b : max), playerBids[0]);
-      const team = teams.find((t) => t.id === highest.team_id);
+      const team = currentTeams.find((t) => t.id === highest.team_id);
 
       await supabase.from("players").update({
         status: "sold",
         sold_to_team_id: highest.team_id,
         sold_price: highest.amount,
-      }).eq("id", currentPlayer.id);
+      }).eq("id", cp.id);
 
       if (team) {
         await supabase.from("teams").update({
@@ -136,13 +163,13 @@ export default function AdminRoom() {
         }).eq("id", team.id);
       }
 
-      toast.success(`SOLD! ${currentPlayer.name} to ${team?.name} for ₹${highest.amount}L`);
+      toast.success(`SOLD! ${cp.name} to ${team?.name} for ₹${highest.amount}L`);
     } else {
-      await supabase.from("players").update({ status: "unsold" }).eq("id", currentPlayer.id);
-      toast.info(`${currentPlayer.name} goes unsold`);
+      await supabase.from("players").update({ status: "unsold" }).eq("id", cp.id);
+      toast.info(`${cp.name} goes unsold`);
     }
 
-    await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null } as any).eq("id", roomId);
+    await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null }).eq("id", roomId);
     setCurrentPlayer(null);
     setTimerActive(false);
     fetchData();
@@ -178,20 +205,24 @@ export default function AdminRoom() {
   };
 
   const startBidding = async (player: Player) => {
-    if (!roomId) return;
-    const timerOn = (room as any)?.timer_enabled !== false;
-    const duration = room?.timer_duration || 15;
-    const timerEndAt = timerOn ? new Date(Date.now() + duration * 1000).toISOString() : null;
-    await supabase.from("players").update({ status: "bidding" }).eq("id", player.id);
-    await supabase.from("rooms").update({ current_player_id: player.id, status: "live", timer_end_at: timerEndAt } as any).eq("id", roomId);
-    setCurrentPlayer({ ...player, status: "bidding" });
-    if (timerOn) {
-      setTimeLeft(duration);
-      setTimerActive(true);
-    } else {
-      setTimerActive(false);
+    if (!roomId || actionInProgress) return;
+    setActionInProgress(true);
+    try {
+      const duration = room?.timer_duration || 15;
+      const timerEndAt = room?.timer_enabled ? new Date(Date.now() + duration * 1000).toISOString() : null;
+      await supabase.from("players").update({ status: "bidding" }).eq("id", player.id);
+      await supabase.from("rooms").update({ current_player_id: player.id, status: "live", timer_end_at: timerEndAt }).eq("id", roomId);
+      setCurrentPlayer({ ...player, status: "bidding" });
+      if (room?.timer_enabled) {
+        setTimeLeft(duration);
+        setTimerActive(true);
+      } else {
+        setTimerActive(false);
+      }
+      fetchData();
+    } finally {
+      setActionInProgress(false);
     }
-    fetchData();
   };
 
   const updateAuctionSetting = async (field: string, value: any) => {
@@ -202,20 +233,51 @@ export default function AdminRoom() {
   };
 
   const skipPlayer = async () => {
-    if (!currentPlayer || !roomId) return;
-    await supabase.from("players").update({ status: "skipped" }).eq("id", currentPlayer.id);
-    await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null } as any).eq("id", roomId);
-    setCurrentPlayer(null);
-    setTimerActive(false);
-    toast.info("Player skipped");
-    fetchData();
+    if (!currentPlayer || !roomId || actionInProgress) return;
+    setActionInProgress(true);
+    try {
+      await supabase.from("players").update({ status: "skipped" }).eq("id", currentPlayer.id);
+      await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null }).eq("id", roomId);
+      setCurrentPlayer(null);
+      setTimerActive(false);
+      toast.info("Player skipped");
+      fetchData();
+    } finally {
+      setActionInProgress(false);
+    }
+  };
+
+  const sellNow = async () => {
+    if (actionInProgress) return;
+    setActionInProgress(true);
+    try {
+      setTimerActive(false);
+      await handleTimerEnd();
+    } finally {
+      setActionInProgress(false);
+    }
   };
 
   const reAuction = async (player: Player) => {
-    await supabase.from("players").update({ status: "unsold", sold_to_team_id: null, sold_price: null }).eq("id", player.id);
-    await supabase.from("bids").delete().eq("player_id", player.id);
-    toast.info(`${player.name} returned to pool`);
-    fetchData();
+    if (actionInProgress) return;
+    setActionInProgress(true);
+    try {
+      // Restore budget if player was sold
+      if (player.status === "sold" && player.sold_to_team_id && player.sold_price) {
+        const team = teams.find((t) => t.id === player.sold_to_team_id);
+        if (team) {
+          await supabase.from("teams").update({
+            remaining_budget: team.remaining_budget + player.sold_price,
+          }).eq("id", team.id);
+        }
+      }
+      await supabase.from("players").update({ status: "unsold", sold_to_team_id: null, sold_price: null }).eq("id", player.id);
+      await supabase.from("bids").delete().eq("player_id", player.id);
+      toast.info(`${player.name} returned to pool`);
+      fetchData();
+    } finally {
+      setActionInProgress(false);
+    }
   };
 
   const updateTeamBudget = async (teamId: string, newBudget: number) => {
@@ -238,7 +300,6 @@ export default function AdminRoom() {
 
   const slots = [...new Set(players.map((p) => p.slot))].sort();
   const slotPlayers = players.filter((p) => p.slot === activeSlot);
-  const slotBasePrice = slotPlayers.length > 0 ? slotPlayers[0].base_price : parseInt(newSlotBase) || 200;
   const currentBids = currentPlayer ? bids.filter((b) => b.player_id === currentPlayer.id) : [];
   const highestBid = currentBids.length > 0 ? currentBids.reduce((max, b) => (b.amount > max.amount ? b : max), currentBids[0]) : null;
   const soldPlayers = players.filter((p) => p.status === "sold");
@@ -295,7 +356,7 @@ export default function AdminRoom() {
                   <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
                   <p className="text-xs text-muted-foreground mt-0.5">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
                 </div>
-                {(room as any).timer_enabled !== false && (
+                {room.timer_enabled && (
                   <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
                 )}
               </div>
@@ -318,15 +379,17 @@ export default function AdminRoom() {
               </div>
 
               <div className="flex gap-2 mt-5 flex-wrap">
-                <Button variant="destructive" size="sm" onClick={skipPlayer}>
+                <Button variant="destructive" size="sm" onClick={skipPlayer} disabled={actionInProgress}>
                   <SkipForward className="w-3.5 h-3.5 mr-1" /> Skip
                 </Button>
-                <Button variant="outline" size="sm" onClick={handleTimerEnd}>
+                <Button variant="outline" size="sm" onClick={sellNow} disabled={actionInProgress}>
                   Sell Now
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => setTimerActive(!timerActive)}>
-                  {timerActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                </Button>
+                {room.timer_enabled && (
+                  <Button variant="outline" size="sm" onClick={() => setTimerActive(!timerActive)}>
+                    {timerActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  </Button>
+                )}
               </div>
             </div>
           ) : (
@@ -364,7 +427,7 @@ export default function AdminRoom() {
                   onStartBidding={() => startBidding(player)}
                   onReAuction={() => reAuction(player)}
                   isAdmin
-                  disabled={!!currentPlayer}
+                  disabled={!!currentPlayer || actionInProgress}
                 />
               ))}
             </div>
@@ -377,7 +440,7 @@ export default function AdminRoom() {
           </div>
         </TabsContent>
 
-        {/* Slots Tab - Create slots and add players */}
+        {/* Slots Tab */}
         <TabsContent value="slots" className="flex-1 overflow-y-auto p-4 space-y-4 mt-0">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-xs tracking-widest text-muted-foreground">MANAGE SLOTS</h3>
@@ -386,7 +449,6 @@ export default function AdminRoom() {
             </Button>
           </div>
 
-          {/* Slot tabs */}
           <div className="flex items-center gap-2 flex-wrap">
             {(slots.length > 0 ? slots : [activeSlot]).map((s) => (
               <button
@@ -403,7 +465,6 @@ export default function AdminRoom() {
             ))}
           </div>
 
-          {/* Add player to current slot */}
           <form onSubmit={handleAddSlotWithPlayer} className="scoreboard-border rounded-xl p-4 space-y-3">
             <h4 className="font-display text-xs tracking-widest text-muted-foreground flex items-center gap-2">
               <Plus className="w-3.5 h-3.5" /> ADD PLAYER TO SLOT {activeSlot}
@@ -434,7 +495,6 @@ export default function AdminRoom() {
             <Button type="submit" variant="neon" size="sm" className="text-xs">Add Player</Button>
           </form>
 
-          {/* Players in current slot */}
           <div className="space-y-2">
             {slotPlayers.map((p) => (
               <div key={p.id} className="scoreboard-border rounded-lg p-3 flex items-center justify-between">
@@ -531,7 +591,6 @@ export default function AdminRoom() {
             </div>
           )}
 
-          {/* Team summary */}
           <h3 className="font-display text-xs tracking-widest text-muted-foreground mt-6 mb-3">TEAM SUMMARY</h3>
           <div className="space-y-2">
             {teams.map((team) => {
@@ -560,7 +619,6 @@ export default function AdminRoom() {
         <TabsContent value="settings" className="flex-1 overflow-y-auto p-4 space-y-6 mt-0">
           <h3 className="font-display text-xs tracking-widest text-muted-foreground">AUCTION SETTINGS</h3>
 
-          {/* Timer Control */}
           <div className="scoreboard-border rounded-xl p-5 space-y-4">
             <div className="flex items-center gap-2 mb-1">
               <Timer className="w-4 h-4 text-primary" />
@@ -572,26 +630,28 @@ export default function AdminRoom() {
                 <p className="text-xs text-muted-foreground">Auto-sell when timer expires</p>
               </div>
               <Switch
-                checked={(room as any).timer_enabled !== false}
+                checked={room.timer_enabled}
                 onCheckedChange={(checked) => updateAuctionSetting("timer_enabled", checked)}
               />
             </div>
-            {(room as any).timer_enabled !== false && (
+            {room.timer_enabled && (
               <div>
                 <Label className="text-xs text-foreground/70">Timer Duration (seconds)</Label>
                 <Input
                   type="number"
                   min="5"
                   max="120"
-                  value={room.timer_duration}
-                  onChange={(e) => updateAuctionSetting("timer_duration", parseInt(e.target.value) || 15)}
+                  defaultValue={room.timer_duration}
+                  onBlur={(e) => {
+                    const val = parseInt(e.target.value) || 15;
+                    if (val !== room.timer_duration) updateAuctionSetting("timer_duration", val);
+                  }}
                   className="bg-muted border-border mt-1 text-sm w-32"
                 />
               </div>
             )}
           </div>
 
-          {/* Auction Mode */}
           <div className="scoreboard-border rounded-xl p-5 space-y-4">
             <div className="flex items-center gap-2 mb-1">
               <Gavel className="w-4 h-4 text-primary" />
@@ -601,7 +661,7 @@ export default function AdminRoom() {
               <button
                 onClick={() => updateAuctionSetting("auction_mode", "online")}
                 className={`text-left p-4 rounded-lg border transition-all ${
-                  (room as any).auction_mode !== "physical"
+                  room.auction_mode !== "physical"
                     ? "border-primary/50 bg-primary/10"
                     : "border-border/50 bg-muted/30 hover:bg-muted/50"
                 }`}
@@ -615,7 +675,7 @@ export default function AdminRoom() {
               <button
                 onClick={() => updateAuctionSetting("auction_mode", "physical")}
                 className={`text-left p-4 rounded-lg border transition-all ${
-                  (room as any).auction_mode === "physical"
+                  room.auction_mode === "physical"
                     ? "border-primary/50 bg-primary/10"
                     : "border-border/50 bg-muted/30 hover:bg-muted/50"
                 }`}
@@ -629,7 +689,6 @@ export default function AdminRoom() {
             </div>
           </div>
 
-          {/* Bid Increment */}
           <div className="scoreboard-border rounded-xl p-5 space-y-3">
             <h4 className="font-display text-sm font-semibold text-foreground tracking-wider">BID INCREMENT</h4>
             <div>
@@ -637,8 +696,11 @@ export default function AdminRoom() {
               <Input
                 type="number"
                 min="1"
-                value={room.bid_increment}
-                onChange={(e) => updateAuctionSetting("bid_increment", parseInt(e.target.value) || 200)}
+                defaultValue={room.bid_increment}
+                onBlur={(e) => {
+                  const val = parseInt(e.target.value) || 200;
+                  if (val !== room.bid_increment) updateAuctionSetting("bid_increment", val);
+                }}
                 className="bg-muted border-border mt-1 text-sm w-32"
               />
             </div>

@@ -5,8 +5,8 @@ export default function CreditBanner() {
   const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setExiting(true), 4000);
-    const remove = setTimeout(() => setVisible(false), 4700);
+    const timer = setTimeout(() => setExiting(true), 5000);
+    const remove = setTimeout(() => setVisible(false), 5700);
     return () => { clearTimeout(timer); clearTimeout(remove); };
   }, []);
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -30,51 +30,59 @@ export default function TeamRoom() {
   const [customBid, setCustomBid] = useState("");
   const [timerActive, setTimerActive] = useState(false);
   const [timeLeft, setTimeLeft] = useState(15);
+  const [bidding, setBidding] = useState(false);
+
+  // Ref to prevent double-fetching
+  const fetchingRef = useRef(false);
 
   const fetchData = useCallback(async () => {
-    if (!roomId || !user) return;
-    const [roomRes, playersRes, teamsRes, bidsRes] = await Promise.all([
-      supabase.from("rooms").select().eq("id", roomId).single(),
-      supabase.from("players").select().eq("room_id", roomId).order("slot").order("name"),
-      supabase.from("teams").select().eq("room_id", roomId),
-      supabase.from("bids").select().eq("room_id", roomId).order("created_at", { ascending: false }),
-    ]);
-    if (roomRes.data) {
-      setRoom(roomRes.data);
-      if (roomRes.data.status === "live" && roomRes.data.current_player_id) {
-        const cp = playersRes.data?.find((p) => p.id === roomRes.data.current_player_id);
-        if (cp && cp.status === "bidding") {
-          setCurrentPlayer(cp);
-          const timerOn = (roomRes.data as any).timer_enabled !== false;
-          if (timerOn) {
-            const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
-            const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-            if (remaining > 0) {
-              setTimeLeft(remaining);
-              setTimerActive(true);
+    if (!roomId || !user || fetchingRef.current) return;
+    fetchingRef.current = true;
+    try {
+      const [roomRes, playersRes, teamsRes, bidsRes] = await Promise.all([
+        supabase.from("rooms").select().eq("id", roomId).single(),
+        supabase.from("players").select().eq("room_id", roomId).order("slot").order("name"),
+        supabase.from("teams").select().eq("room_id", roomId),
+        supabase.from("bids").select().eq("room_id", roomId).order("created_at", { ascending: false }),
+      ]);
+      if (roomRes.data) {
+        setRoom(roomRes.data);
+        if (roomRes.data.status === "live" && roomRes.data.current_player_id) {
+          const cp = playersRes.data?.find((p) => p.id === roomRes.data.current_player_id);
+          if (cp && cp.status === "bidding") {
+            setCurrentPlayer(cp);
+            if (roomRes.data.timer_enabled) {
+              const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
+              const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+              if (remaining > 0) {
+                setTimeLeft(remaining);
+                setTimerActive(true);
+              } else {
+                setTimeLeft(0);
+                setTimerActive(false);
+              }
             } else {
-              setTimeLeft(0);
               setTimerActive(false);
             }
           } else {
+            setCurrentPlayer(null);
             setTimerActive(false);
           }
         } else {
           setCurrentPlayer(null);
           setTimerActive(false);
         }
-      } else {
-        setCurrentPlayer(null);
-        setTimerActive(false);
       }
+      if (playersRes.data) setPlayers(playersRes.data);
+      if (teamsRes.data) {
+        setTeams(teamsRes.data);
+        const mine = teamsRes.data.find((t) => t.user_id === user.id);
+        if (mine) setMyTeam(mine);
+      }
+      if (bidsRes.data) setBids(bidsRes.data);
+    } finally {
+      fetchingRef.current = false;
     }
-    if (playersRes.data) setPlayers(playersRes.data);
-    if (teamsRes.data) {
-      setTeams(teamsRes.data);
-      const mine = teamsRes.data.find((t) => t.user_id === user.id);
-      if (mine) setMyTeam(mine);
-    }
-    if (bidsRes.data) setBids(bidsRes.data);
   }, [roomId, user]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -83,15 +91,13 @@ export default function TeamRoom() {
     if (!roomId) return;
     const channel = supabase
       .channel(`team-room-${roomId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => {
-        fetchData();
-      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => fetchData())
       .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [roomId, fetchData, room?.timer_duration]);
+  }, [roomId, fetchData]);
 
   useEffect(() => {
     if (!timerActive || timeLeft <= 0) return;
@@ -102,7 +108,7 @@ export default function TeamRoom() {
   }, [timerActive]);
 
   const placeBid = async (amount: number) => {
-    if (!currentPlayer || !myTeam || !roomId) return;
+    if (!currentPlayer || !myTeam || !roomId || bidding) return;
     if (amount > myTeam.remaining_budget) {
       toast.error("Insufficient budget!");
       return;
@@ -115,15 +121,20 @@ export default function TeamRoom() {
       toast.error("Bid must be higher than current bid!");
       return;
     }
-    const { error } = await supabase.from("bids").insert({
-      room_id: roomId,
-      player_id: currentPlayer.id,
-      team_id: myTeam.id,
-      amount,
-    });
-    if (error) { toast.error(error.message); return; }
-    toast.success(`Bid placed: ₹${amount}L`);
-    setCustomBid("");
+    setBidding(true);
+    try {
+      const { error } = await supabase.from("bids").insert({
+        room_id: roomId,
+        player_id: currentPlayer.id,
+        team_id: myTeam.id,
+        amount,
+      });
+      if (error) { toast.error(error.message); return; }
+      toast.success(`Bid placed: ₹${amount}L`);
+      setCustomBid("");
+    } finally {
+      setBidding(false);
+    }
   };
 
   const currentBids = currentPlayer ? bids.filter((b) => b.player_id === currentPlayer.id) : [];
@@ -133,8 +144,8 @@ export default function TeamRoom() {
   const nextBid = highestBid > 0 ? highestBid + increment : (currentPlayer?.base_price || 200);
   const mySquad = players.filter((p) => p.sold_to_team_id === myTeam?.id);
   const soldPlayers = players.filter((p) => p.status === "sold");
-  const isPhysicalMode = (room as any)?.auction_mode === "physical";
-  const isTimerEnabled = (room as any)?.timer_enabled !== false;
+  const isPhysicalMode = room?.auction_mode === "physical";
+  const isTimerEnabled = room?.timer_enabled ?? true;
 
   if (!room || !myTeam) return (
     <div className="min-h-screen stadium-gradient flex items-center justify-center text-muted-foreground">
@@ -170,7 +181,6 @@ export default function TeamRoom() {
           </TabsTrigger>
         </TabsList>
 
-        {/* Auction Tab */}
         <TabsContent value="auction" className="flex-1 overflow-y-auto p-4 space-y-4 mt-0">
           {currentPlayer ? (
             <div className="scoreboard-border rounded-xl p-5 glow-green animate-fade-in-up">
@@ -209,7 +219,7 @@ export default function TeamRoom() {
                         variant="bid"
                         size="lg"
                         onClick={() => placeBid(amount)}
-                        disabled={amount > myTeam.remaining_budget}
+                        disabled={amount > myTeam.remaining_budget || bidding}
                         className="flex-1 min-w-[90px] text-sm"
                       >
                         ₹{amount}L
@@ -228,7 +238,7 @@ export default function TeamRoom() {
                   <Button
                     variant="neon"
                     onClick={() => customBid && placeBid(parseInt(customBid))}
-                    disabled={!customBid}
+                    disabled={!customBid || bidding}
                   >
                     BID
                   </Button>
@@ -248,7 +258,6 @@ export default function TeamRoom() {
             </div>
           )}
 
-          {/* My Squad */}
           <div>
             <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">MY SQUAD ({mySquad.length})</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -259,14 +268,12 @@ export default function TeamRoom() {
             </div>
           </div>
 
-          {/* Bid Log */}
           <div>
             <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">RECENT BIDS</h3>
             <BidLog bids={bids.slice(0, 10)} teams={teams} players={players} />
           </div>
         </TabsContent>
 
-        {/* Teams Tab */}
         <TabsContent value="teams" className="flex-1 overflow-y-auto p-4 space-y-3 mt-0">
           <h3 className="font-display text-xs tracking-widest text-muted-foreground">ALL TEAMS</h3>
           {teams.map((team) => (
@@ -274,7 +281,6 @@ export default function TeamRoom() {
           ))}
         </TabsContent>
 
-        {/* Results Tab */}
         <TabsContent value="results" className="flex-1 overflow-y-auto p-4 mt-0">
           <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">PLAYERS BOUGHT</h3>
           {soldPlayers.length === 0 ? (
