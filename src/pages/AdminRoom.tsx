@@ -8,7 +8,8 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Plus, Play, Pause, SkipForward, Users, Copy, Gavel, Settings, Trophy, Trash2 } from "lucide-react";
+import { Plus, Play, Pause, SkipForward, Users, Copy, Gavel, Settings, Trophy, Trash2, Timer, Wifi, Hand } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
 import BidLog from "@/components/auction/BidLog";
@@ -176,14 +177,26 @@ export default function AdminRoom() {
 
   const startBidding = async (player: Player) => {
     if (!roomId) return;
+    const timerOn = (room as any)?.timer_enabled !== false;
     const duration = room?.timer_duration || 15;
-    const timerEndAt = new Date(Date.now() + duration * 1000).toISOString();
+    const timerEndAt = timerOn ? new Date(Date.now() + duration * 1000).toISOString() : null;
     await supabase.from("players").update({ status: "bidding" }).eq("id", player.id);
     await supabase.from("rooms").update({ current_player_id: player.id, status: "live", timer_end_at: timerEndAt } as any).eq("id", roomId);
     setCurrentPlayer({ ...player, status: "bidding" });
-    setTimeLeft(duration);
-    setTimerActive(true);
+    if (timerOn) {
+      setTimeLeft(duration);
+      setTimerActive(true);
+    } else {
+      setTimerActive(false);
+    }
     fetchData();
+  };
+
+  const updateAuctionSetting = async (field: string, value: any) => {
+    if (!roomId) return;
+    await supabase.from("rooms").update({ [field]: value } as any).eq("id", roomId);
+    fetchData();
+    toast.success("Setting updated");
   };
 
   const skipPlayer = async () => {
