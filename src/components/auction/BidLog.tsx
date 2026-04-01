@@ -1,3 +1,4 @@
+import React from "react";
 import type { Tables } from "@/integrations/supabase/types";
 
 type Bid = Tables<"bids">;
@@ -10,10 +11,14 @@ interface Props {
   players: Player[];
 }
 
-import React from "react";
-
 const BidLog = React.forwardRef<HTMLDivElement, Props>(function BidLog({ bids, teams, players }, ref) {
-  if (bids.length === 0) return <p ref={ref} className="text-xs text-muted-foreground">No bids yet</p>;
+  if (bids.length === 0) {
+    return (
+      <div ref={ref}>
+        <p className="text-xs text-muted-foreground">No bids yet</p>
+      </div>
+    );
+  }
 
   return (
     <div ref={ref} className="space-y-1.5">
