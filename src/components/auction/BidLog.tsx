@@ -13,7 +13,7 @@ interface Props {
 import React from "react";
 
 const BidLog = React.forwardRef<HTMLDivElement, Props>(function BidLog({ bids, teams, players }, ref) {
-  if (bids.length === 0) return <p className="text-xs text-muted-foreground">No bids yet</p>;
+  if (bids.length === 0) return <p ref={ref} className="text-xs text-muted-foreground">No bids yet</p>;
 
   return (
     <div className="space-y-1.5">
