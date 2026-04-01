@@ -31,6 +31,7 @@ export default function AdminRoom() {
   const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
   const [activeSlot, setActiveSlot] = useState(1);
   const [actionInProgress, setActionInProgress] = useState(false);
+  const { playBid, playSold, playCountdown, playStart } = useAuctionSounds();
 
   // Slot creation
   const [newSlotBase, setNewSlotBase] = useState("200");
