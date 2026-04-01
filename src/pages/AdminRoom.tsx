@@ -490,11 +490,7 @@ export default function AdminRoom() {
               </div>
               <div>
                 <Label className="text-xs text-foreground/70">Category</Label>
-                <select
-                  value={newPlayerCategory}
-                  onChange={(e) => setNewPlayerCategory(e.target.value)}
-                  className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm"
-                >
+                <select value={newPlayerCategory} onChange={(e) => setNewPlayerCategory(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
                   <option>Batsman</option>
                   <option>Bowler</option>
                   <option>All-Rounder</option>
@@ -502,9 +498,53 @@ export default function AdminRoom() {
                 </select>
               </div>
             </div>
-            <div>
-              <Label className="text-xs text-foreground/70">Base Price (common for slot)</Label>
-              <Input value={newSlotBase} onChange={(e) => setNewSlotBase(e.target.value)} type="number" min="1" className="bg-muted border-border mt-1 text-sm w-40" />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-foreground/70">Batting Hand</Label>
+                <select value={newBattingHand} onChange={(e) => setNewBattingHand(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="Right">Right-handed</option>
+                  <option value="Left">Left-handed</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs text-foreground/70">Player Role</Label>
+                <select value={newPlayerRole} onChange={(e) => setNewPlayerRole(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="">— Select —</option>
+                  <option value="Batsman">Batsman</option>
+                  <option value="Bowler">Bowler</option>
+                  <option value="All-rounder">All-rounder</option>
+                  <option value="Wicketkeeper">Wicketkeeper</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-foreground/70">Bowling Type</Label>
+                <select value={newBowlingType} onChange={(e) => setNewBowlingType(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="">— None —</option>
+                  <option value="Fast">Fast</option>
+                  <option value="Medium">Medium Pacer</option>
+                  <option value="Spin">Spin</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs text-foreground/70">Bowling Arm</Label>
+                <select value={newBowlingArm} onChange={(e) => setNewBowlingArm(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="">— None —</option>
+                  <option value="Right">Right-arm</option>
+                  <option value="Left">Left-arm</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Switch checked={newIsWicketkeeper} onCheckedChange={setNewIsWicketkeeper} />
+                <Label className="text-xs text-foreground/70">Wicketkeeper</Label>
+              </div>
+              <div className="ml-auto">
+                <Label className="text-xs text-foreground/70">Base Price (₹L)</Label>
+                <Input value={newSlotBase} onChange={(e) => setNewSlotBase(e.target.value)} type="number" min="1" className="bg-muted border-border mt-1 text-sm w-28" />
+              </div>
             </div>
             <Button type="submit" variant="neon" size="sm" className="text-xs">Add Player</Button>
           </form>

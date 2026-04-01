@@ -1,6 +1,6 @@
 import type { Tables } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
-import { Play, RotateCcw, Check, X } from "lucide-react";
+import { Play, RotateCcw } from "lucide-react";
 
 type Player = Tables<"players">;
 type Team = Tables<"teams">;
@@ -22,12 +22,30 @@ export default function PlayerCard({ player, team, isAdmin, disabled, onStartBid
     skipped: "border-destructive/30",
   };
 
+  const p = player as any;
+  const tags: string[] = [];
+  if (p.batting_hand) tags.push(`${p.batting_hand}-hand Bat`);
+  if (p.bowling_type) tags.push(`${p.bowling_arm || "Right"}-arm ${p.bowling_type}`);
+  if (p.is_wicketkeeper) tags.push("WK");
+  if (p.player_role && !tags.some(t => t.toLowerCase().includes(p.player_role.toLowerCase()))) {
+    tags.push(p.player_role);
+  }
+
   return (
     <div className={`scoreboard-border rounded-lg p-4 transition-all duration-300 ${statusColors[player.status] || ""}`}>
       <div className="flex items-start justify-between">
         <div className="min-w-0">
           <h4 className="font-semibold text-foreground truncate">{player.name}</h4>
           <p className="text-xs text-muted-foreground mt-0.5">{player.category}</p>
+          {tags.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {tags.map((tag) => (
+                <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="text-right shrink-0 ml-2">
           {player.status === "sold" ? (
