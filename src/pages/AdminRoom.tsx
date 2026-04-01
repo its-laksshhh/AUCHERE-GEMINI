@@ -373,7 +373,12 @@ export default function AdminRoom() {
                 <div>
                   <p className="text-[10px] font-display tracking-widest text-primary/70 mb-1">NOW BIDDING</p>
                   <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
-                  <p className="text-xs text-muted-foreground mt-0.5">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {currentPlayer.category} • Base: ₹{currentPlayer.base_price}L
+                    {(currentPlayer as any).batting_hand && ` • ${(currentPlayer as any).batting_hand}-hand`}
+                    {(currentPlayer as any).bowling_type && ` • ${(currentPlayer as any).bowling_arm || "Right"}-arm ${(currentPlayer as any).bowling_type}`}
+                    {(currentPlayer as any).is_wicketkeeper && " • WK"}
+                  </p>
                 </div>
                 {room.timer_enabled && (
                   <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
