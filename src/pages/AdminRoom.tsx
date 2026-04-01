@@ -189,10 +189,19 @@ export default function AdminRoom() {
       base_price: parseInt(newSlotBase) || 200,
       slot: activeSlot,
       category: newPlayerCategory,
-    });
+      batting_hand: newBattingHand || "Right",
+      bowling_type: newBowlingType || null,
+      bowling_arm: newBowlingArm || null,
+      is_wicketkeeper: newIsWicketkeeper,
+      player_role: newPlayerRole || null,
+    } as any);
     if (error) { toast.error(error.message); return; }
     toast.success("Player added to Slot " + activeSlot);
     setNewPlayerName("");
+    setNewBowlingType("");
+    setNewBowlingArm("");
+    setNewIsWicketkeeper(false);
+    setNewPlayerRole("");
     fetchData();
   };
 
