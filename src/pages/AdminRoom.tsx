@@ -146,7 +146,7 @@ export default function AdminRoom() {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [timerActive]);
+  }, [timerActive, playCountdown]);
 
   const handleTimerEnd = async () => {
     const cp = currentPlayerRef.current;
