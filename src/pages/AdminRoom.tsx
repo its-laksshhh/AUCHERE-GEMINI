@@ -138,9 +138,10 @@ export default function AdminRoom() {
       setTimeLeft((t) => {
         if (t <= 1) {
           setTimerActive(false);
-          // Use setTimeout to avoid calling async in setState
           setTimeout(() => handleTimerEnd(), 0);
           return 0;
+        }
+        if (t <= 4) playCountdown();
         }
         return t - 1;
       });
