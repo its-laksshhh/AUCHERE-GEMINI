@@ -14,6 +14,7 @@ import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
 import BidLog from "@/components/auction/BidLog";
 import AuctionTimer from "@/components/auction/AuctionTimer";
+import { useAuctionSounds } from "@/hooks/useAuctionSounds";
 
 type Room = Tables<"rooms">;
 type Player = Tables<"players">;
