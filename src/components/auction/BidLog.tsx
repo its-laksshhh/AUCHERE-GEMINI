@@ -36,4 +36,6 @@ const BidLog = React.forwardRef<HTMLDivElement, Props>(function BidLog({ bids, t
       })}
     </div>
   );
-}
+});
+
+export default BidLog;
