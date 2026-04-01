@@ -66,11 +66,16 @@ export type Database = {
       players: {
         Row: {
           base_price: number
+          batting_hand: string | null
+          bowling_arm: string | null
+          bowling_type: string | null
           category: string | null
           created_at: string
           id: string
           image_url: string | null
+          is_wicketkeeper: boolean | null
           name: string
+          player_role: string | null
           room_id: string
           slot: number
           sold_price: number | null
@@ -80,11 +85,16 @@ export type Database = {
         }
         Insert: {
           base_price?: number
+          batting_hand?: string | null
+          bowling_arm?: string | null
+          bowling_type?: string | null
           category?: string | null
           created_at?: string
           id?: string
           image_url?: string | null
+          is_wicketkeeper?: boolean | null
           name: string
+          player_role?: string | null
           room_id: string
           slot?: number
           sold_price?: number | null
@@ -94,11 +104,16 @@ export type Database = {
         }
         Update: {
           base_price?: number
+          batting_hand?: string | null
+          bowling_arm?: string | null
+          bowling_type?: string | null
           category?: string | null
           created_at?: string
           id?: string
           image_url?: string | null
+          is_wicketkeeper?: boolean | null
           name?: string
+          player_role?: string | null
           room_id?: string
           slot?: number
           sold_price?: number | null

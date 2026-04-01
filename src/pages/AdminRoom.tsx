@@ -14,6 +14,7 @@ import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
 import BidLog from "@/components/auction/BidLog";
 import AuctionTimer from "@/components/auction/AuctionTimer";
+import { useAuctionSounds } from "@/hooks/useAuctionSounds";
 
 type Room = Tables<"rooms">;
 type Player = Tables<"players">;
@@ -30,6 +31,7 @@ export default function AdminRoom() {
   const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
   const [activeSlot, setActiveSlot] = useState(1);
   const [actionInProgress, setActionInProgress] = useState(false);
+  const { playBid, playSold, playCountdown, playStart } = useAuctionSounds();
 
   // Slot creation
   const [newSlotBase, setNewSlotBase] = useState("200");
@@ -37,6 +39,11 @@ export default function AdminRoom() {
   // Add player to slot
   const [newPlayerName, setNewPlayerName] = useState("");
   const [newPlayerCategory, setNewPlayerCategory] = useState("Batsman");
+  const [newBattingHand, setNewBattingHand] = useState("Right");
+  const [newBowlingType, setNewBowlingType] = useState("");
+  const [newBowlingArm, setNewBowlingArm] = useState("");
+  const [newIsWicketkeeper, setNewIsWicketkeeper] = useState(false);
+  const [newPlayerRole, setNewPlayerRole] = useState("");
 
   // Budget editing
   const [editingBudget, setEditingBudget] = useState<string | null>(null);
@@ -114,6 +121,7 @@ export default function AdminRoom() {
           setTimeLeft(duration);
           setTimerActive(true);
         }
+        playBid();
         fetchData();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
@@ -130,10 +138,10 @@ export default function AdminRoom() {
       setTimeLeft((t) => {
         if (t <= 1) {
           setTimerActive(false);
-          // Use setTimeout to avoid calling async in setState
           setTimeout(() => handleTimerEnd(), 0);
           return 0;
         }
+        if (t <= 4) playCountdown();
         return t - 1;
       });
     }, 1000);
@@ -163,6 +171,7 @@ export default function AdminRoom() {
         }).eq("id", team.id);
       }
 
+      playSold();
       toast.success(`SOLD! ${cp.name} to ${team?.name} for ₹${highest.amount}L`);
     } else {
       await supabase.from("players").update({ status: "unsold" }).eq("id", cp.id);
@@ -184,10 +193,19 @@ export default function AdminRoom() {
       base_price: parseInt(newSlotBase) || 200,
       slot: activeSlot,
       category: newPlayerCategory,
-    });
+      batting_hand: newBattingHand || "Right",
+      bowling_type: newBowlingType || null,
+      bowling_arm: newBowlingArm || null,
+      is_wicketkeeper: newIsWicketkeeper,
+      player_role: newPlayerRole || null,
+    } as any);
     if (error) { toast.error(error.message); return; }
     toast.success("Player added to Slot " + activeSlot);
     setNewPlayerName("");
+    setNewBowlingType("");
+    setNewBowlingArm("");
+    setNewIsWicketkeeper(false);
+    setNewPlayerRole("");
     fetchData();
   };
 
@@ -211,6 +229,7 @@ export default function AdminRoom() {
       const duration = room?.timer_duration || 15;
       const timerEndAt = room?.timer_enabled ? new Date(Date.now() + duration * 1000).toISOString() : null;
       await supabase.from("players").update({ status: "bidding" }).eq("id", player.id);
+      playStart();
       await supabase.from("rooms").update({ current_player_id: player.id, status: "live", timer_end_at: timerEndAt }).eq("id", roomId);
       setCurrentPlayer({ ...player, status: "bidding" });
       if (room?.timer_enabled) {
@@ -354,7 +373,12 @@ export default function AdminRoom() {
                 <div>
                   <p className="text-[10px] font-display tracking-widest text-primary/70 mb-1">NOW BIDDING</p>
                   <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
-                  <p className="text-xs text-muted-foreground mt-0.5">{currentPlayer.category} • Base: ₹{currentPlayer.base_price}L</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {currentPlayer.category} • Base: ₹{currentPlayer.base_price}L
+                    {(currentPlayer as any).batting_hand && ` • ${(currentPlayer as any).batting_hand}-hand`}
+                    {(currentPlayer as any).bowling_type && ` • ${(currentPlayer as any).bowling_arm || "Right"}-arm ${(currentPlayer as any).bowling_type}`}
+                    {(currentPlayer as any).is_wicketkeeper && " • WK"}
+                  </p>
                 </div>
                 {room.timer_enabled && (
                   <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
@@ -476,11 +500,7 @@ export default function AdminRoom() {
               </div>
               <div>
                 <Label className="text-xs text-foreground/70">Category</Label>
-                <select
-                  value={newPlayerCategory}
-                  onChange={(e) => setNewPlayerCategory(e.target.value)}
-                  className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm"
-                >
+                <select value={newPlayerCategory} onChange={(e) => setNewPlayerCategory(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
                   <option>Batsman</option>
                   <option>Bowler</option>
                   <option>All-Rounder</option>
@@ -488,9 +508,53 @@ export default function AdminRoom() {
                 </select>
               </div>
             </div>
-            <div>
-              <Label className="text-xs text-foreground/70">Base Price (common for slot)</Label>
-              <Input value={newSlotBase} onChange={(e) => setNewSlotBase(e.target.value)} type="number" min="1" className="bg-muted border-border mt-1 text-sm w-40" />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-foreground/70">Batting Hand</Label>
+                <select value={newBattingHand} onChange={(e) => setNewBattingHand(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="Right">Right-handed</option>
+                  <option value="Left">Left-handed</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs text-foreground/70">Player Role</Label>
+                <select value={newPlayerRole} onChange={(e) => setNewPlayerRole(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="">— Select —</option>
+                  <option value="Batsman">Batsman</option>
+                  <option value="Bowler">Bowler</option>
+                  <option value="All-rounder">All-rounder</option>
+                  <option value="Wicketkeeper">Wicketkeeper</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-foreground/70">Bowling Type</Label>
+                <select value={newBowlingType} onChange={(e) => setNewBowlingType(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="">— None —</option>
+                  <option value="Fast">Fast</option>
+                  <option value="Medium">Medium Pacer</option>
+                  <option value="Spin">Spin</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs text-foreground/70">Bowling Arm</Label>
+                <select value={newBowlingArm} onChange={(e) => setNewBowlingArm(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
+                  <option value="">— None —</option>
+                  <option value="Right">Right-arm</option>
+                  <option value="Left">Left-arm</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Switch checked={newIsWicketkeeper} onCheckedChange={setNewIsWicketkeeper} />
+                <Label className="text-xs text-foreground/70">Wicketkeeper</Label>
+              </div>
+              <div className="ml-auto">
+                <Label className="text-xs text-foreground/70">Base Price (₹L)</Label>
+                <Input value={newSlotBase} onChange={(e) => setNewSlotBase(e.target.value)} type="number" min="1" className="bg-muted border-border mt-1 text-sm w-28" />
+              </div>
             </div>
             <Button type="submit" variant="neon" size="sm" className="text-xs">Add Player</Button>
           </form>
