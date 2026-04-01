@@ -16,7 +16,7 @@ const BidLog = React.forwardRef<HTMLDivElement, Props>(function BidLog({ bids, t
   if (bids.length === 0) return <p ref={ref} className="text-xs text-muted-foreground">No bids yet</p>;
 
   return (
-    <div className="space-y-1.5">
+    <div ref={ref} className="space-y-1.5">
       {bids.map((bid, i) => {
         const team = teams.find((t) => t.id === bid.team_id);
         const player = players.find((p) => p.id === bid.player_id);
