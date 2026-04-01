@@ -229,6 +229,7 @@ export default function AdminRoom() {
       const duration = room?.timer_duration || 15;
       const timerEndAt = room?.timer_enabled ? new Date(Date.now() + duration * 1000).toISOString() : null;
       await supabase.from("players").update({ status: "bidding" }).eq("id", player.id);
+      playStart();
       await supabase.from("rooms").update({ current_player_id: player.id, status: "live", timer_end_at: timerEndAt }).eq("id", roomId);
       setCurrentPlayer({ ...player, status: "bidding" });
       if (room?.timer_enabled) {
