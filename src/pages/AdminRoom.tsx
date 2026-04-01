@@ -142,7 +142,6 @@ export default function AdminRoom() {
           return 0;
         }
         if (t <= 4) playCountdown();
-        }
         return t - 1;
       });
     }, 1000);
