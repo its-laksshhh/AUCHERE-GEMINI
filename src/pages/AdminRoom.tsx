@@ -171,6 +171,7 @@ export default function AdminRoom() {
         }).eq("id", team.id);
       }
 
+      playSold();
       toast.success(`SOLD! ${cp.name} to ${team?.name} for ₹${highest.amount}L`);
     } else {
       await supabase.from("players").update({ status: "unsold" }).eq("id", cp.id);
