@@ -121,6 +121,7 @@ export default function AdminRoom() {
           setTimeLeft(duration);
           setTimerActive(true);
         }
+        playBid();
         fetchData();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
