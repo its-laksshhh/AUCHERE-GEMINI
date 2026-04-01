@@ -37,6 +37,11 @@ export default function AdminRoom() {
   // Add player to slot
   const [newPlayerName, setNewPlayerName] = useState("");
   const [newPlayerCategory, setNewPlayerCategory] = useState("Batsman");
+  const [newBattingHand, setNewBattingHand] = useState("Right");
+  const [newBowlingType, setNewBowlingType] = useState("");
+  const [newBowlingArm, setNewBowlingArm] = useState("");
+  const [newIsWicketkeeper, setNewIsWicketkeeper] = useState(false);
+  const [newPlayerRole, setNewPlayerRole] = useState("");
 
   // Budget editing
   const [editingBudget, setEditingBudget] = useState<string | null>(null);
