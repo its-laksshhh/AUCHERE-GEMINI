@@ -38,6 +38,7 @@ export default function TeamRoom() {
   const fetchData = useCallback(async () => {
     if (!roomId || !user) return;
     if (fetchingRef.current) return;
+    fetchingRef.current = true;
     try {
       const [roomRes, playersRes, teamsRes, bidsRes] = await Promise.all([
         supabase.from("rooms").select().eq("id", roomId).single(),
