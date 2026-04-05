@@ -375,9 +375,9 @@ export default function AdminRoom() {
                   <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {currentPlayer.category} • Base: ₹{currentPlayer.base_price}L
-                    {(currentPlayer as any).batting_hand && ` • ${(currentPlayer as any).batting_hand}-hand`}
-                    {(currentPlayer as any).bowling_type && ` • ${(currentPlayer as any).bowling_arm || "Right"}-arm ${(currentPlayer as any).bowling_type}`}
-                    {(currentPlayer as any).is_wicketkeeper && " • WK"}
+                    {currentPlayer.batting_hand && ` • ${currentPlayer.batting_hand}-hand`}
+                    {currentPlayer.bowling_type && ` • ${currentPlayer.bowling_arm || "Right"}-arm ${currentPlayer.bowling_type}`}
+                    {currentPlayer.is_wicketkeeper && " • WK"}
                   </p>
                 </div>
                 {room.timer_enabled && (
