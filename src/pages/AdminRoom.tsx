@@ -244,9 +244,9 @@ export default function AdminRoom() {
     }
   };
 
-  const updateAuctionSetting = async (field: string, value: any) => {
+  const updateAuctionSetting = async (field: keyof Tables<"rooms">, value: any) => {
     if (!roomId) return;
-    await supabase.from("rooms").update({ [field]: value } as any).eq("id", roomId);
+    await supabase.from("rooms").update({ [field]: value }).eq("id", roomId);
     fetchData();
     toast.success("Setting updated");
   };
