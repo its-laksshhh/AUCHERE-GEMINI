@@ -129,7 +129,7 @@ export default function AdminRoom() {
       .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => fetchData())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [roomId, fetchData]);
+  }, [roomId, fetchData, playBid]);
 
   // Timer countdown
   useEffect(() => {
@@ -198,7 +198,7 @@ export default function AdminRoom() {
       bowling_arm: newBowlingArm || null,
       is_wicketkeeper: newIsWicketkeeper,
       player_role: newPlayerRole || null,
-    } as any);
+    });
     if (error) { toast.error(error.message); return; }
     toast.success("Player added to Slot " + activeSlot);
     setNewPlayerName("");
@@ -244,9 +244,9 @@ export default function AdminRoom() {
     }
   };
 
-  const updateAuctionSetting = async (field: string, value: any) => {
+  const updateAuctionSetting = async (field: keyof Tables<"rooms">, value: any) => {
     if (!roomId) return;
-    await supabase.from("rooms").update({ [field]: value } as any).eq("id", roomId);
+    await supabase.from("rooms").update({ [field]: value }).eq("id", roomId);
     fetchData();
     toast.success("Setting updated");
   };
@@ -375,9 +375,9 @@ export default function AdminRoom() {
                   <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {currentPlayer.category} • Base: ₹{currentPlayer.base_price}L
-                    {(currentPlayer as any).batting_hand && ` • ${(currentPlayer as any).batting_hand}-hand`}
-                    {(currentPlayer as any).bowling_type && ` • ${(currentPlayer as any).bowling_arm || "Right"}-arm ${(currentPlayer as any).bowling_type}`}
-                    {(currentPlayer as any).is_wicketkeeper && " • WK"}
+                    {currentPlayer.batting_hand && ` • ${currentPlayer.batting_hand}-hand`}
+                    {currentPlayer.bowling_type && ` • ${currentPlayer.bowling_arm || "Right"}-arm ${currentPlayer.bowling_type}`}
+                    {currentPlayer.is_wicketkeeper && " • WK"}
                   </p>
                 </div>
                 {room.timer_enabled && (
