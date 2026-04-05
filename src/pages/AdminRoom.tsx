@@ -129,7 +129,7 @@ export default function AdminRoom() {
       .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => fetchData())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [roomId, fetchData]);
+  }, [roomId, fetchData, playBid]);
 
   // Timer countdown
   useEffect(() => {
