@@ -198,7 +198,7 @@ export default function AdminRoom() {
       bowling_arm: newBowlingArm || null,
       is_wicketkeeper: newIsWicketkeeper,
       player_role: newPlayerRole || null,
-    } as any);
+    });
     if (error) { toast.error(error.message); return; }
     toast.success("Player added to Slot " + activeSlot);
     setNewPlayerName("");
