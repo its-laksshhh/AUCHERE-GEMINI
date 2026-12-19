@@ -269,7 +269,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      host_sell_player: {
+        Args: {
+          p_amount: number
+          p_player_id: string
+          p_room_id: string
+          p_team_id: string
+        }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never
