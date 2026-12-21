@@ -19,7 +19,7 @@ function applyLocalSupabaseEnvOverrides(): Record<string, string> {
     const eq = line.indexOf("=");
     if (eq === -1) continue;
     const key = line.slice(0, eq).trim();
-    const val = line.slice(eq + 1).trim();
+    const val = line.slice(eq + 1).trim().replace(/^['"]|['"]$/g, "");
     if (key.startsWith("VITE_SUPABASE_") && val) {
       process.env[key] = val;
       define[`import.meta.env.${key}`] = JSON.stringify(val);

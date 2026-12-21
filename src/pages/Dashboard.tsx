@@ -98,18 +98,65 @@ export default function Dashboard() {
   const ensureFreshSession = async (forceRenew: boolean) => {
     if (!forceRenew) {
       const { data: sessionData } = await supabase.auth.getSession();
-      if (sessionData.session) return sessionData.session.user;
-    } else {
-      const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
-      if (!refreshErr && refreshed.session) return refreshed.session.user;
-      await supabase.auth.signOut({ scope: "local" });
+      const s = sessionData.session;
+      const isValid = Boolean(
+        s && (!s.expires_at || s.expires_at * 1000 > Date.now() + 30_000)
+      );
+      if (s && isValid) return s.user;
     }
 
+    const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+    if (!refreshErr && refreshed.session) return refreshed.session.user;
+
+    await supabase.auth.signOut({ scope: "local" });
     const { data: anonData, error: anonErr } = await supabase.auth.signInAnonymously();
     if (anonErr || !anonData.user) {
       throw new Error(anonErr?.message || "Unable to connect right now. Please refresh and try again.");
     }
     return anonData.user;
+  };
+
+  const lookupRoomByCode = async (normalizedCode: string) => {
+    let activeUser = await ensureFreshSession(false);
+
+    let { data: room, error: roomErr } = await supabase
+      .from("rooms")
+      .select("*")
+      .ilike("code", normalizedCode)
+      .maybeSingle();
+
+    // If zero rows returned (could be expired/stale session under RLS), renew session and retry
+    if (!room) {
+      activeUser = await ensureFreshSession(true);
+      const retry = await supabase
+        .from("rooms")
+        .select("*")
+        .ilike("code", normalizedCode)
+        .maybeSingle();
+      room = retry.data;
+      roomErr = retry.error;
+    }
+
+    // Optional RPC fallback (works even if a browser blocks session persistence)
+    if (!room && !roomErr) {
+      const rpcRes = await supabase.rpc("lookup_room_by_code", {
+        p_room_code: normalizedCode,
+      });
+      if (!rpcRes.error && Array.isArray(rpcRes.data) && rpcRes.data.length > 0) {
+        room = rpcRes.data[0];
+      }
+    }
+
+    if (roomErr) {
+      throw new Error(`Could not look up room: ${roomErr.message}`);
+    }
+    if (!room) {
+      throw new Error(
+        `Room "${normalizedCode}" was not found on database "${supabaseProjectRef}". Make sure both devices are on the exact same app URL and check the 6-character code.`
+      );
+    }
+
+    return { room, activeUser };
   };
 
   const openExistingAsHost = async (rawCode: string) => {
@@ -122,37 +169,7 @@ export default function Dashboard() {
         throw new Error("Enter the full 6-character room code.");
       }
 
-      let activeUser = await ensureFreshSession(false);
-
-      let { data: room, error: roomErr } = await supabase
-        .from("rooms")
-        .select("*")
-        .ilike("code", normalizedCode)
-        .maybeSingle();
-
-      if (!room) {
-        try {
-          activeUser = await ensureFreshSession(true);
-          const retry = await supabase
-            .from("rooms")
-            .select("*")
-            .ilike("code", normalizedCode)
-            .maybeSingle();
-          room = retry.data;
-          roomErr = retry.error;
-        } catch {
-          // Keep original lookup result
-        }
-      }
-
-      if (roomErr) {
-        throw new Error(`Could not look up room: ${roomErr.message}`);
-      }
-      if (!room) {
-        throw new Error(
-          `Room "${normalizedCode}" not found on database "${supabaseProjectRef}". Check the 6-character code and try again.`
-        );
-      }
+      const { room, activeUser } = await lookupRoomByCode(normalizedCode);
 
       // Already host on this browser — jump straight back in (zero extra SQL required)
       if (room.admin_id === activeUser.id) {
@@ -232,38 +249,8 @@ export default function Dashboard() {
         throw new Error("Enter the full 6-character room code.");
       }
 
-      let activeUser = await ensureFreshSession(false);
-
-      let { data: room, error: roomErr } = await supabase
-        .from("rooms")
-        .select()
-        .ilike("code", normalizedCode)
-        .maybeSingle();
-
-      // If RLS silently returned 0 rows (stale/invalid JWT) or auth failed, renew session and retry once
-      if (!room) {
-        try {
-          activeUser = await ensureFreshSession(true);
-          const retry = await supabase
-            .from("rooms")
-            .select()
-            .ilike("code", normalizedCode)
-            .maybeSingle();
-          room = retry.data;
-          roomErr = retry.error;
-        } catch {
-          // Keep original lookup result/error if session renewal fails
-        }
-      }
-
-      if (roomErr) {
-        throw new Error(`Could not look up room: ${roomErr.message}`);
-      }
-      if (!room) {
-        throw new Error(
-          `Room "${normalizedCode}" not found on database "${supabaseProjectRef}". Double-check the code (0 vs O, 1 vs I) and make sure both devices are opening the same app URL.`
-        );
-      }
+      const cleanedTeamName = teamName.trim() || "My Team";
+      const { room, activeUser } = await lookupRoomByCode(normalizedCode);
 
       // Check if already joined
       const { data: existing } = await supabase
@@ -279,7 +266,7 @@ export default function Dashboard() {
           .insert({
             room_id: room.id,
             user_id: activeUser.id,
-            name: teamName || "My Team",
+            name: cleanedTeamName,
             logo_emoji: teamEmoji,
           });
         if (teamErr && teamErr.code !== "23505") throw teamErr;

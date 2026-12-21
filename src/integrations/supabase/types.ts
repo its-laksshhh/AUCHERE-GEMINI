@@ -405,6 +405,12 @@ export type Database = {
         }
         Returns: undefined
       }
+      lookup_room_by_code: {
+        Args: {
+          p_room_code: string
+        }
+        Returns: Database["public"]["Tables"]["rooms"]["Row"][]
+      }
       manual_sell_player: {
         Args: {
           p_amount: number

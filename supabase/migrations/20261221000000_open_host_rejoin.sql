@@ -63,5 +63,22 @@ $$;
 REVOKE ALL ON FUNCTION public.claim_room_host(TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.claim_room_host(TEXT) TO authenticated;
 
+-- Exact 6-character code lookup that works even before/without an active session
+CREATE OR REPLACE FUNCTION public.lookup_room_by_code(p_room_code TEXT)
+RETURNS SETOF public.rooms
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT *
+  FROM public.rooms
+  WHERE LENGTH(REGEXP_REPLACE(COALESCE(p_room_code, ''), '[^a-zA-Z0-9]', '', 'g')) = 6
+    AND UPPER(code) = UPPER(REGEXP_REPLACE(COALESCE(p_room_code, ''), '[^a-zA-Z0-9]', '', 'g'))
+  LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION public.lookup_room_by_code(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.lookup_room_by_code(TEXT) TO anon, authenticated;
+
 -- Reload PostgREST schema cache immediately
 NOTIFY pgrst, 'reload schema';
