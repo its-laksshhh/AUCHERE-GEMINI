@@ -1,776 +1,1298 @@
-import { useEffect, useState, useCallback, useRef } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useParams, Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, supabaseProjectRef } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Plus, Play, Pause, SkipForward, Users, Copy, Gavel, Settings, Trophy, Trash2, Timer, Wifi, Hand } from "lucide-react";
-import { Switch } from "@/components/ui/switch";
+import {
+  LayoutDashboard,
+  Users,
+  Upload,
+  UserCheck,
+  Sparkles,
+  Layers,
+  Inbox,
+  UserX,
+  Shield,
+  ClipboardList,
+  Gavel,
+  Copy,
+  AlertTriangle,
+  Search,
+  ExternalLink,
+  Link2,
+  Plus,
+  Menu,
+  ChevronRight,
+} from "lucide-react";
 import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
 import BidLog from "@/components/auction/BidLog";
-import AuctionTimer from "@/components/auction/AuctionTimer";
+import BulkCsvUpload from "@/components/auction/admin/BulkCsvUpload";
+import SlotManager from "@/components/auction/admin/SlotManager";
+import UnsoldManager from "@/components/auction/admin/UnsoldManager";
+import ManualSellPanel from "@/components/auction/admin/ManualSellPanel";
+import EditSoldPlayerDialog from "@/components/auction/admin/EditSoldPlayerDialog";
+import PlayerFormDialog, { type PlayerFormValues } from "@/components/auction/admin/PlayerFormDialog";
+import PlayerListSection from "@/components/auction/admin/PlayerListSection";
+import AuditLogPanel from "@/components/auction/admin/AuditLogPanel";
 import { useAuctionSounds } from "@/hooks/useAuctionSounds";
+import {
+  computeTeamStats,
+  formatCurrency,
+  getRpcErrorMessage,
+  getSlotLabel,
+  isAuctionPoolPlayer,
+  isMarkedUnsold,
+  type Player,
+  type Slot,
+  type Team,
+} from "@/lib/auctionCalc";
+import type { PlayerGender } from "@/lib/csvPlayers";
 
 type Room = Tables<"rooms">;
-type Player = Tables<"players">;
-type Team = Tables<"teams">;
 type Bid = Tables<"bids">;
+type AuditLog = Tables<"auction_audit_logs">;
+
+type SectionId =
+  | "overview"
+  | "players"
+  | "csv"
+  | "boys"
+  | "girls"
+  | "slots"
+  | "general"
+  | "unsold"
+  | "teams"
+  | "team-players"
+  | "auction";
+
+const NAV_ITEMS: Array<{ id: SectionId; label: string; shortLabel: string; icon: typeof LayoutDashboard }> = [
+  { id: "overview", label: "Overview", shortLabel: "Home", icon: LayoutDashboard },
+  { id: "auction", label: "Live Auction", shortLabel: "Live", icon: Gavel },
+  { id: "players", label: "All Players", shortLabel: "Players", icon: Users },
+  { id: "csv", label: "Bulk CSV Upload", shortLabel: "CSV", icon: Upload },
+  { id: "boys", label: "Boys Players", shortLabel: "Boys", icon: UserCheck },
+  { id: "girls", label: "Girls Players", shortLabel: "Girls", icon: Sparkles },
+  { id: "slots", label: "Slot Management", shortLabel: "Slots", icon: Layers },
+  { id: "general", label: "General Slot", shortLabel: "General", icon: Inbox },
+  { id: "unsold", label: "Unsold Players", shortLabel: "Unsold", icon: UserX },
+  { id: "teams", label: "Teams & Budgets", shortLabel: "Teams", icon: Shield },
+  { id: "team-players", label: "Team Squads", shortLabel: "Squads", icon: ClipboardList },
+];
+
+const MOBILE_PRIMARY_IDS: SectionId[] = ["overview", "auction", "players", "teams"];
+
+async function fetchAllRoomPlayers(roomId: string): Promise<Player[]> {
+  const PAGE = 1000;
+  let from = 0;
+  const all: Player[] = [];
+  while (true) {
+    const { data, error } = await supabase
+      .from("players")
+      .select("*")
+      .eq("room_id", roomId)
+      .order("name", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+  return all;
+}
+
+async function ensureActiveHostSession() {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (sessionData.session) return sessionData.session.user;
+  const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+  if (!refreshErr && refreshed.session) return refreshed.session.user;
+  throw new Error("Your session expired. Please refresh the page and try again.");
+}
 
 export default function AdminRoom() {
   const { roomId } = useParams<{ roomId: string }>();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+
+  const [activeSection, setActiveSection] = useState<SectionId>("overview");
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [room, setRoom] = useState<Room | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
+  const [slots, setSlots] = useState<Slot[]>([]);
   const [bids, setBids] = useState<Bid[]>([]);
-  const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
-  const [activeSlot, setActiveSlot] = useState(1);
-  const [actionInProgress, setActionInProgress] = useState(false);
-  const { playBid, playSold, playCountdown, playStart } = useAuctionSounds();
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [migrationNeeded, setMigrationNeeded] = useState(false);
+  const [migrationErrorDetail, setMigrationErrorDetail] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  // Slot creation
-  const [newSlotBase, setNewSlotBase] = useState("200");
-
-  // Add player to slot
-  const [newPlayerName, setNewPlayerName] = useState("");
-  const [newPlayerCategory, setNewPlayerCategory] = useState("Batsman");
-  const [newBattingHand, setNewBattingHand] = useState("Right");
-  const [newBowlingType, setNewBowlingType] = useState("");
-  const [newBowlingArm, setNewBowlingArm] = useState("");
-  const [newIsWicketkeeper, setNewIsWicketkeeper] = useState(false);
-  const [newPlayerRole, setNewPlayerRole] = useState("");
+  // Dialog state
+  const [playerFormOpen, setPlayerFormOpen] = useState(false);
+  const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
+  const [formDefaultGender, setFormDefaultGender] = useState<PlayerGender>("boys");
+  const [formDefaultSlotId, setFormDefaultSlotId] = useState<string | null>(null);
+  const [editingSoldPlayer, setEditingSoldPlayer] = useState<Player | null>(null);
 
   // Budget editing
-  const [editingBudget, setEditingBudget] = useState<string | null>(null);
-  const [budgetValue, setBudgetValue] = useState("");
+  const [editingBudgetTeamId, setEditingBudgetTeamId] = useState<string | null>(null);
+  const [budgetInput, setBudgetInput] = useState("");
 
-  // Timer
-  const [timerActive, setTimerActive] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(15);
+  // Live Auction player picker filters
+  const [auctionSlotFilter, setAuctionSlotFilter] = useState<string>("all");
+  const [auctionGenderFilter, setAuctionGenderFilter] = useState<"all" | "boys" | "girls">("all");
+  const [auctionSearch, setAuctionSearch] = useState("");
 
-  // Refs for stable access in callbacks
-  const roomRef = useRef<Room | null>(null);
-  const bidsRef = useRef<Bid[]>([]);
-  const teamsRef = useRef<Team[]>([]);
-  const currentPlayerRef = useRef<Player | null>(null);
-
-  useEffect(() => { roomRef.current = room; }, [room]);
-  useEffect(() => { bidsRef.current = bids; }, [bids]);
-  useEffect(() => { teamsRef.current = teams; }, [teams]);
-  useEffect(() => { currentPlayerRef.current = currentPlayer; }, [currentPlayer]);
+  const { playBid, playSold, playStart } = useAuctionSounds();
+  const fetchingRef = useRef(false);
 
   const fetchData = useCallback(async () => {
-    if (!roomId) return;
-    const [roomRes, playersRes, teamsRes, bidsRes] = await Promise.all([
-      supabase.from("rooms").select().eq("id", roomId).single(),
-      supabase.from("players").select().eq("room_id", roomId).order("slot").order("name"),
-      supabase.from("teams").select().eq("room_id", roomId),
-      supabase.from("bids").select().eq("room_id", roomId).order("created_at", { ascending: false }),
-    ]);
-    if (roomRes.data) setRoom(roomRes.data);
-    if (playersRes.data) setPlayers(playersRes.data);
-    if (teamsRes.data) setTeams(teamsRes.data);
-    if (bidsRes.data) setBids(bidsRes.data);
+    if (!roomId || !user || fetchingRef.current) return;
+    fetchingRef.current = true;
+    try {
+      const [roomRes, allPlayers, teamsRes, bidsRes, slotsRes, auditRes] = await Promise.all([
+        supabase.from("rooms").select("*").eq("id", roomId).maybeSingle(),
+        fetchAllRoomPlayers(roomId),
+        supabase.from("teams").select("*").eq("room_id", roomId).order("name"),
+        supabase.from("bids").select("*").eq("room_id", roomId).order("created_at", { ascending: false }).limit(50),
+        supabase.from("slots").select("*").eq("room_id", roomId).order("sort_order").order("name"),
+        supabase.from("auction_audit_logs").select("*").eq("room_id", roomId).order("created_at", { ascending: false }).limit(40),
+      ]);
 
-    if (roomRes.data?.current_player_id && playersRes.data) {
-      const cp = playersRes.data.find((p) => p.id === roomRes.data.current_player_id);
-      if (cp && cp.status === "bidding") {
-        setCurrentPlayer(cp);
-        if (roomRes.data.timer_enabled) {
-          const endAt = roomRes.data.timer_end_at ? new Date(roomRes.data.timer_end_at).getTime() : 0;
-          const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-          if (remaining > 0) {
-            setTimeLeft(remaining);
-            setTimerActive(true);
-          } else if (endAt > 0) {
-            setTimeLeft(0);
-            setTimerActive(false);
-          }
-        } else {
-          setTimerActive(false);
-        }
-      } else {
-        setCurrentPlayer(cp || null);
-        setTimerActive(false);
-      }
-    } else {
-      setCurrentPlayer(null);
-      setTimerActive(false);
+      if (roomRes.data) setRoom(roomRes.data);
+      setPlayers(allPlayers);
+      if (teamsRes.data) setTeams(teamsRes.data);
+      if (bidsRes.data) setBids(bidsRes.data);
+
+      const slotsMissing = Boolean(
+        slotsRes.error && (slotsRes.error.code === "PGRST205" || slotsRes.error.message.includes("public.slots"))
+      );
+      const auditMissing = Boolean(
+        auditRes.error && (auditRes.error.code === "PGRST205" || auditRes.error.message.includes("auction_audit_logs"))
+      );
+      const missingSchema = slotsMissing || auditMissing;
+      setMigrationNeeded(missingSchema);
+      setMigrationErrorDetail(
+        slotsMissing
+          ? slotsRes.error?.message ?? null
+          : auditMissing
+            ? auditRes.error?.message ?? null
+            : null
+      );
+
+      if (!slotsRes.error && slotsRes.data) setSlots(slotsRes.data);
+      if (!auditRes.error && auditRes.data) setAuditLogs(auditRes.data);
+    } catch (err) {
+      toast.error(getRpcErrorMessage(err, "Failed to load auction room data"));
+    } finally {
+      fetchingRef.current = false;
+      setLoading(false);
     }
-  }, [roomId]);
+  }, [roomId, user]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    void fetchData();
+  }, [authLoading, user, fetchData]);
 
-  // Realtime subscriptions
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void fetchData();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [fetchData]);
+
   useEffect(() => {
     if (!roomId) return;
     const channel = supabase
       .channel(`admin-room-${roomId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, async () => {
-        // Reset timer on new bid using ref for fresh room state
-        const currentRoom = roomRef.current;
-        if (currentRoom?.timer_enabled) {
-          const duration = currentRoom.timer_duration || 15;
-          const timerEndAt = new Date(Date.now() + duration * 1000).toISOString();
-          await supabase.from("rooms").update({ timer_end_at: timerEndAt }).eq("id", roomId);
-          setTimeLeft(duration);
-          setTimerActive(true);
-        }
+      .on("postgres_changes", { event: "*", schema: "public", table: "bids", filter: `room_id=eq.${roomId}` }, () => {
         playBid();
-        fetchData();
+        void fetchData();
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => fetchData())
-      .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => fetchData())
-      .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: `room_id=eq.${roomId}` }, () => void fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "players", filter: `room_id=eq.${roomId}` }, () => void fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "slots", filter: `room_id=eq.${roomId}` }, () => void fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${roomId}` }, () => void fetchData())
       .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      void supabase.removeChannel(channel);
+    };
   }, [roomId, fetchData, playBid]);
 
-  // Timer countdown
-  useEffect(() => {
-    if (!timerActive || timeLeft <= 0) return;
-    const interval = setInterval(() => {
-      setTimeLeft((t) => {
-        if (t <= 1) {
-          setTimerActive(false);
-          setTimeout(() => handleTimerEnd(), 0);
-          return 0;
-        }
-        if (t <= 4) playCountdown();
-        return t - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [timerActive, playCountdown]);
+  const currentPlayer = useMemo(() => {
+    if (!room?.current_player_id) return null;
+    const found = players.find((p) => p.id === room.current_player_id);
+    return found && found.status === "bidding" ? found : null;
+  }, [room, players]);
 
-  const handleTimerEnd = async () => {
-    const cp = currentPlayerRef.current;
-    const currentBids = bidsRef.current;
-    const currentTeams = teamsRef.current;
-    if (!cp || !roomId) return;
+  const boysPlayers = useMemo(() => players.filter((p) => p.gender === "boys"), [players]);
+  const girlsPlayers = useMemo(() => players.filter((p) => p.gender === "girls"), [players]);
+  const generalPlayers = useMemo(() => players.filter((p) => !p.slot_id), [players]);
+  const unsoldPlayers = useMemo(() => players.filter((p) => isMarkedUnsold(p)), [players]);
+  const soldPlayers = useMemo(() => players.filter((p) => p.status === "sold"), [players]);
+  const allocatedPlayers = useMemo(() => players.filter((p) => p.status === "allocated"), [players]);
+  const poolPlayers = useMemo(() => players.filter((p) => isAuctionPoolPlayer(p)), [players]);
 
-    const playerBids = currentBids.filter((b) => b.player_id === cp.id);
-    if (playerBids.length > 0) {
-      const highest = playerBids.reduce((max, b) => (b.amount > max.amount ? b : max), playerBids[0]);
-      const team = currentTeams.find((t) => t.id === highest.team_id);
+  const totalSpentAllTeams = useMemo(
+    () => soldPlayers.reduce((sum, p) => sum + (p.sold_price ?? 0), 0),
+    [soldPlayers]
+  );
 
-      await supabase.from("players").update({
-        status: "sold",
-        sold_to_team_id: highest.team_id,
-        sold_price: highest.amount,
-      }).eq("id", cp.id);
-
-      if (team) {
-        await supabase.from("teams").update({
-          remaining_budget: team.remaining_budget - highest.amount,
-        }).eq("id", team.id);
-      }
-
-      playSold();
-      toast.success(`SOLD! ${cp.name} to ${team?.name} for ₹${highest.amount}L`);
-    } else {
-      await supabase.from("players").update({ status: "unsold" }).eq("id", cp.id);
-      toast.info(`${cp.name} goes unsold`);
-    }
-
-    await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null }).eq("id", roomId);
-    setCurrentPlayer(null);
-    setTimerActive(false);
-    fetchData();
-  };
-
-  const handleAddSlotWithPlayer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!roomId || !newPlayerName) return;
-    const { error } = await supabase.from("players").insert({
-      room_id: roomId,
-      name: newPlayerName,
-      base_price: parseInt(newSlotBase) || 200,
-      slot: activeSlot,
-      category: newPlayerCategory,
-      batting_hand: newBattingHand || "Right",
-      bowling_type: newBowlingType || null,
-      bowling_arm: newBowlingArm || null,
-      is_wicketkeeper: newIsWicketkeeper,
-      player_role: newPlayerRole || null,
+  const auctionSelectablePlayers = useMemo(() => {
+    const q = auctionSearch.trim().toLowerCase();
+    return poolPlayers.filter((p) => {
+      if (auctionSlotFilter === "general" && p.slot_id) return false;
+      if (auctionSlotFilter !== "all" && auctionSlotFilter !== "general" && p.slot_id !== auctionSlotFilter) return false;
+      if (auctionGenderFilter !== "all" && p.gender !== auctionGenderFilter) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || (p.category ?? "").toLowerCase().includes(q);
     });
-    if (error) { toast.error(error.message); return; }
-    toast.success("Player added to Slot " + activeSlot);
-    setNewPlayerName("");
-    setNewBowlingType("");
-    setNewBowlingArm("");
-    setNewIsWicketkeeper(false);
-    setNewPlayerRole("");
-    fetchData();
+  }, [poolPlayers, auctionSlotFilter, auctionGenderFilter, auctionSearch]);
+
+  const navigateSection = (id: SectionId) => {
+    setActiveSection(id);
+    setMoreSheetOpen(false);
   };
 
-  const handleCreateSlot = () => {
-    const maxSlot = players.length > 0 ? Math.max(...players.map((p) => p.slot)) : 0;
-    const nextSlot = maxSlot + 1;
-    setActiveSlot(nextSlot);
-    toast.success(`Slot ${nextSlot} created. Add players below.`);
+  const openAddPlayer = (defaultGender: PlayerGender = "boys", defaultSlotId: string | null = null) => {
+    setEditingPlayer(null);
+    setFormDefaultGender(defaultGender);
+    setFormDefaultSlotId(defaultSlotId);
+    setMoreSheetOpen(false);
+    setPlayerFormOpen(true);
   };
 
-  const deletePlayer = async (playerId: string) => {
-    await supabase.from("players").delete().eq("id", playerId);
-    toast.success("Player removed");
-    fetchData();
+  const openEditPlayer = (player: Player) => {
+    setEditingPlayer(player);
+    setPlayerFormOpen(true);
   };
 
-  const startBidding = async (player: Player) => {
-    if (!roomId || actionInProgress) return;
-    setActionInProgress(true);
-    try {
-      const duration = room?.timer_duration || 15;
-      const timerEndAt = room?.timer_enabled ? new Date(Date.now() + duration * 1000).toISOString() : null;
-      await supabase.from("players").update({ status: "bidding" }).eq("id", player.id);
-      playStart();
-      await supabase.from("rooms").update({ current_player_id: player.id, status: "live", timer_end_at: timerEndAt }).eq("id", roomId);
-      setCurrentPlayer({ ...player, status: "bidding" });
-      if (room?.timer_enabled) {
-        setTimeLeft(duration);
-        setTimerActive(true);
-      } else {
-        setTimerActive(false);
+  const handleSavePlayer = async (values: PlayerFormValues, editingPlayerId?: string) => {
+    if (!roomId) throw new Error("Room ID is missing. Please reload the page.");
+    await ensureActiveHostSession();
+
+    if (editingPlayerId) {
+      const { error } = await supabase
+        .from("players")
+        .update(values)
+        .eq("id", editingPlayerId)
+        .eq("room_id", roomId);
+      if (error) {
+        const msg = getRpcErrorMessage(error, "Could not update player");
+        toast.error(msg);
+        throw new Error(msg);
       }
-      fetchData();
-    } finally {
-      setActionInProgress(false);
+      toast.success("Player updated");
+    } else {
+      const { error } = await supabase
+        .from("players")
+        .insert({ ...values, room_id: roomId });
+      if (error) {
+        const msg = getRpcErrorMessage(error, "Could not add player");
+        toast.error(msg);
+        throw new Error(msg);
+      }
+      toast.success(`Added ${values.name}`);
     }
+    await fetchData();
   };
 
-  const updateAuctionSetting = async (field: keyof Tables<"rooms">, value: any) => {
+  const handleDeletePlayer = async (player: Player) => {
     if (!roomId) return;
-    await supabase.from("rooms").update({ [field]: value }).eq("id", roomId);
-    fetchData();
-    toast.success("Setting updated");
-  };
-
-  const skipPlayer = async () => {
-    if (!currentPlayer || !roomId || actionInProgress) return;
-    setActionInProgress(true);
-    try {
-      await supabase.from("players").update({ status: "skipped" }).eq("id", currentPlayer.id);
-      await supabase.from("rooms").update({ current_player_id: null, timer_end_at: null }).eq("id", roomId);
-      setCurrentPlayer(null);
-      setTimerActive(false);
-      toast.info("Player skipped");
-      fetchData();
-    } finally {
-      setActionInProgress(false);
+    if (player.status === "sold" || player.status === "bidding") {
+      toast.error("Return sold or active players to the pool before deleting.");
+      return;
     }
-  };
-
-  const sellNow = async () => {
-    if (actionInProgress) return;
-    setActionInProgress(true);
+    setBusy(true);
     try {
-      setTimerActive(false);
-      await handleTimerEnd();
-    } finally {
-      setActionInProgress(false);
-    }
-  };
-
-  const reAuction = async (player: Player) => {
-    if (actionInProgress) return;
-    setActionInProgress(true);
-    try {
-      // Restore budget if player was sold
-      if (player.status === "sold" && player.sold_to_team_id && player.sold_price) {
-        const team = teams.find((t) => t.id === player.sold_to_team_id);
-        if (team) {
-          await supabase.from("teams").update({
-            remaining_budget: team.remaining_budget + player.sold_price,
-          }).eq("id", team.id);
-        }
+      const { error } = await supabase.from("players").delete().eq("id", player.id).eq("room_id", roomId);
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Could not delete player"));
+        return;
       }
-      await supabase.from("players").update({ status: "unsold", sold_to_team_id: null, sold_price: null }).eq("id", player.id);
-      await supabase.from("bids").delete().eq("player_id", player.id);
-      toast.info(`${player.name} returned to pool`);
-      fetchData();
+      toast.success(`Removed ${player.name}`);
+      await fetchData();
     } finally {
-      setActionInProgress(false);
+      setBusy(false);
     }
   };
 
-  const updateTeamBudget = async (teamId: string, newBudget: number) => {
-    const team = teams.find((t) => t.id === teamId);
-    if (!team) return;
-    const spent = team.budget - team.remaining_budget;
-    const newRemaining = Math.max(0, newBudget - spent);
-    await supabase.from("teams").update({ budget: newBudget, remaining_budget: newRemaining }).eq("id", teamId);
-    toast.success("Budget updated");
-    setEditingBudget(null);
-    fetchData();
+  const handleMoveSlot = async (playerId: string, slotId: string | null) => {
+    if (!roomId) return;
+    const target = slotId ? slots.find((s) => s.id === slotId) : null;
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from("players")
+        .update({ slot_id: target ? target.id : null, slot: target ? target.sort_order : 0 })
+        .eq("id", playerId)
+        .eq("room_id", roomId);
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Failed to move player"));
+        return;
+      }
+      toast.success(target ? `Moved to ${target.name}` : "Moved to General Slot");
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartBidding = async (player: Player) => {
+    if (!roomId || busy || currentPlayer) return;
+    setBusy(true);
+    try {
+      const prevMarkedUnsoldAt = player.marked_unsold_at;
+      const { error: pErr } = await supabase
+        .from("players")
+        .update({ status: "bidding", marked_unsold_at: null })
+        .eq("id", player.id)
+        .eq("room_id", roomId);
+      if (pErr) {
+        toast.error(getRpcErrorMessage(pErr, "Could not start bidding"));
+        return;
+      }
+      const { error: rErr } = await supabase
+        .from("rooms")
+        .update({ current_player_id: player.id, status: "live", timer_enabled: false, timer_end_at: null })
+        .eq("id", roomId);
+      if (rErr) {
+        // Roll back player status so it never gets stuck in 'bidding' without an active room pointer
+        await supabase
+          .from("players")
+          .update({ status: "unsold", marked_unsold_at: prevMarkedUnsoldAt })
+          .eq("id", player.id)
+          .eq("room_id", roomId);
+        toast.error(getRpcErrorMessage(rErr, "Could not update room state"));
+        return;
+      }
+      playStart();
+      setActiveSection("auction");
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleManualSell = async (playerId: string, teamId: string, amount: number) => {
+    if (!roomId || busy) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("manual_sell_player", {
+        p_room_id: roomId,
+        p_player_id: playerId,
+        p_team_id: teamId,
+        p_amount: amount,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Sale failed"));
+        return;
+      }
+      const player = players.find((p) => p.id === playerId);
+      const team = teams.find((t) => t.id === teamId);
+      playSold();
+      toast.success(`Sold ${player?.name ?? "player"} to ${team?.name ?? "team"} for ${formatCurrency(amount)}`);
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkUnsold = async (player: Player) => {
+    if (!roomId || busy) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("mark_player_unsold", {
+        p_room_id: roomId,
+        p_player_id: player.id,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Could not mark player unsold"));
+        return;
+      }
+      toast.info(`${player.name} moved to Unsold Players`);
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReturnToPool = async (player: Player) => {
+    if (!roomId || busy) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("return_player_to_pool", {
+        p_room_id: roomId,
+        p_player_id: player.id,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Could not return player to pool"));
+        return;
+      }
+      toast.success(`${player.name} returned to auction pool`);
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEditSoldConfirm = async (playerId: string, newTeamId: string, newAmount: number) => {
+    if (!roomId) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("edit_sold_player", {
+        p_room_id: roomId,
+        p_player_id: playerId,
+        p_new_team_id: newTeamId,
+        p_new_amount: newAmount,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Failed to update sold player"));
+        return;
+      }
+      toast.success("Sold player updated and budgets recalculated");
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmRandomAllocation = async (
+    allocations: Array<{ player_id: string; team_id: string }>
+  ) => {
+    if (!roomId) return;
+    setBusy(true);
+    try {
+      const { data: count, error } = await supabase.rpc("apply_random_allocation", {
+        p_room_id: roomId,
+        p_allocations: allocations,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Random distribution failed"));
+        return;
+      }
+      toast.success(`Allocated ${count ?? allocations.length} unsold player(s).`);
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUndoAllocation = async (player: Player) => {
+    if (!roomId) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("update_random_allocation", {
+        p_room_id: roomId,
+        p_player_id: player.id,
+        p_new_team_id: null,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Could not undo allocation"));
+        return;
+      }
+      toast.info(`${player.name} returned to Unsold Players`);
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReassignAllocation = async (player: Player, newTeamId: string) => {
+    if (!roomId) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("update_random_allocation", {
+        p_room_id: roomId,
+        p_player_id: player.id,
+        p_new_team_id: newTeamId,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Could not reassign allocation"));
+        return;
+      }
+      toast.success("Allocation updated");
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateBudget = async (teamId: string) => {
+    if (!roomId) return;
+    const parsed = parseInt(budgetInput, 10);
+    if (!/^\d+$/.test(budgetInput.trim()) || parsed < 0) {
+      toast.error("Enter a valid non-negative budget.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("update_team_budget", {
+        p_room_id: roomId,
+        p_team_id: teamId,
+        p_new_budget: parsed,
+      });
+      if (error) {
+        toast.error(getRpcErrorMessage(error, "Could not update team budget"));
+        return;
+      }
+      toast.success("Team budget updated");
+      setEditingBudgetTeamId(null);
+      await fetchData();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const copyCode = () => {
-    if (room?.code) {
-      navigator.clipboard.writeText(room.code);
-      toast.success("Room code copied!");
+    if (!room?.code) return;
+    void navigator.clipboard.writeText(room.code);
+    toast.success("Room code copied");
+  };
+
+  const copyInviteLink = () => {
+    if (!room?.code) return;
+    const url = `${window.location.origin}/?join=${room.code}`;
+    void navigator.clipboard.writeText(url);
+    toast.success("Invite link copied");
+  };
+
+  if (authLoading || loading) {
+    return (
+      <div className="min-h-screen stadium-gradient flex items-center justify-center">
+        <div className="font-display text-primary text-glow-green tracking-widest animate-pulse">
+          Loading Host Dashboard...
+        </div>
+      </div>
+    );
+  }
+
+  if (!room) {
+    return (
+      <div className="min-h-screen stadium-gradient flex items-center justify-center p-6">
+        <div className="scoreboard-border rounded-2xl p-6 max-w-md w-full text-center space-y-3">
+          <h1 className="font-display text-lg text-destructive tracking-wide">Room Not Found</h1>
+          <p className="text-sm text-muted-foreground">This auction room does not exist or could not be loaded.</p>
+          <Button asChild variant="neon" className="h-11 sm:h-9">
+            <Link to="/">Back to Home</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || room.admin_id !== user.id) {
+    return (
+      <div className="min-h-screen stadium-gradient flex items-center justify-center p-6">
+        <div className="scoreboard-border rounded-2xl p-6 max-w-md w-full text-center space-y-3">
+          <h1 className="font-display text-lg text-destructive tracking-wide">Host Access Only</h1>
+          <p className="text-sm text-muted-foreground">
+            Only the host who created <span className="text-foreground font-medium">{room.name}</span> can access administrative auction controls.
+          </p>
+          <Button asChild variant="secondary" className="h-11 sm:h-9">
+            <Link to={`/room/${room.id}`}>Open Participant View</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const sectionCount = (id: SectionId): number | null => {
+    switch (id) {
+      case "players": return players.length;
+      case "boys": return boysPlayers.length;
+      case "girls": return girlsPlayers.length;
+      case "slots": return slots.length;
+      case "general": return generalPlayers.length;
+      case "unsold": return unsoldPlayers.length;
+      case "teams": return teams.length;
+      default: return null;
     }
   };
 
-  const slots = [...new Set(players.map((p) => p.slot))].sort();
-  const slotPlayers = players.filter((p) => p.slot === activeSlot);
-  const currentBids = currentPlayer ? bids.filter((b) => b.player_id === currentPlayer.id) : [];
-  const highestBid = currentBids.length > 0 ? currentBids.reduce((max, b) => (b.amount > max.amount ? b : max), currentBids[0]) : null;
-  const soldPlayers = players.filter((p) => p.status === "sold");
-
-  if (!room) return (
-    <div className="min-h-screen stadium-gradient flex items-center justify-center text-muted-foreground">
-      <div className="font-display text-primary text-glow-green tracking-widest animate-pulse">Loading...</div>
-    </div>
-  );
+  const secondaryNavActive = !MOBILE_PRIMARY_IDS.includes(activeSection);
 
   return (
     <div className="min-h-screen stadium-gradient flex flex-col">
-      {/* Header */}
-      <header className="border-b border-border/50 px-4 py-3 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <h1 className="font-display text-base font-bold text-neon-green tracking-wider truncate">{room.name}</h1>
-          <button onClick={copyCode} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted text-xs font-display tracking-widest text-muted-foreground hover:text-foreground transition-colors shrink-0">
-            <Copy className="w-3 h-3" />
+      {/* Compact sticky top header (56px) */}
+      <header className="sticky top-0 z-30 h-14 border-b border-border/50 px-3 sm:px-5 flex items-center justify-between gap-2 bg-background/90 backdrop-blur-md">
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="font-display text-sm sm:text-base font-bold text-neon-green tracking-wide truncate">
+            {room.name}
+          </h1>
+          <button
+            onClick={copyCode}
+            className="flex items-center gap-1 px-2.5 h-8 rounded-lg bg-muted text-xs font-mono font-semibold tracking-wider text-foreground/90 hover:bg-muted/80 transition-colors shrink-0 whitespace-nowrap"
+            title="Copy room code"
+          >
+            <Copy className="w-3 h-3 text-muted-foreground" />
             {room.code}
           </button>
         </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
-          <Users className="w-3.5 h-3.5" />
-          {teams.length}
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={copyInviteLink}
+            className="flex items-center justify-center gap-1.5 h-9 min-w-[36px] px-2.5 rounded-lg bg-muted/70 text-xs text-foreground/85 hover:bg-muted transition-colors whitespace-nowrap"
+            title="Copy invite link"
+            aria-label="Copy invite link"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Invite</span>
+          </button>
+          <Link
+            to={`/room/${room.id}`}
+            className="flex items-center justify-center gap-1.5 h-9 min-w-[36px] px-2.5 rounded-lg bg-muted/70 text-xs text-foreground/85 hover:bg-muted transition-colors whitespace-nowrap"
+            title="Open Participant View"
+            aria-label="Open Participant View"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Live View</span>
+          </Link>
         </div>
       </header>
 
-      <Tabs defaultValue="auction" className="flex-1 flex flex-col overflow-hidden">
-        <TabsList className="shrink-0 mx-4 mt-3 bg-muted/50 border border-border/50">
-          <TabsTrigger value="auction" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
-            <Gavel className="w-3.5 h-3.5" /> Auction
-          </TabsTrigger>
-          <TabsTrigger value="slots" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
-            <Settings className="w-3.5 h-3.5" /> Slots
-          </TabsTrigger>
-          <TabsTrigger value="teams" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
-            <Users className="w-3.5 h-3.5" /> Teams
-          </TabsTrigger>
-          <TabsTrigger value="results" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
-            <Trophy className="w-3.5 h-3.5" /> Results
-          </TabsTrigger>
-          <TabsTrigger value="settings" className="flex-1 gap-1.5 text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
-            <Settings className="w-3.5 h-3.5" /> Settings
-          </TabsTrigger>
-        </TabsList>
-
-        {/* Auction Tab */}
-        <TabsContent value="auction" className="flex-1 overflow-y-auto p-4 space-y-4 mt-0">
-          {currentPlayer ? (
-            <div className="scoreboard-border rounded-xl p-5 glow-green animate-fade-in-up">
-              <div className="flex items-start justify-between mb-3">
-                <div>
-                  <p className="text-[10px] font-display tracking-widest text-primary/70 mb-1">NOW BIDDING</p>
-                  <h2 className="text-xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {currentPlayer.category} • Base: ₹{currentPlayer.base_price}L
-                    {currentPlayer.batting_hand && ` • ${currentPlayer.batting_hand}-hand`}
-                    {currentPlayer.bowling_type && ` • ${currentPlayer.bowling_arm || "Right"}-arm ${currentPlayer.bowling_type}`}
-                    {currentPlayer.is_wicketkeeper && " • WK"}
-                  </p>
-                </div>
-                {room.timer_enabled && (
-                  <AuctionTimer timeLeft={timeLeft} total={room.timer_duration} active={timerActive} />
-                )}
-              </div>
-
-              <div className="flex items-center gap-5 mt-3">
-                <div>
-                  <p className="text-[10px] text-muted-foreground font-display tracking-wider">CURRENT BID</p>
-                  <p className="text-2xl font-display font-bold text-secondary text-glow-gold tabular-nums">
-                    ₹{highestBid ? highestBid.amount : currentPlayer.base_price}L
-                  </p>
-                </div>
-                {highestBid && (
-                  <div>
-                    <p className="text-[10px] text-muted-foreground font-display tracking-wider">HIGHEST BIDDER</p>
-                    <p className="text-base font-semibold text-neon-green">
-                      {teams.find((t) => t.id === highestBid.team_id)?.name || "Unknown"}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-2 mt-5 flex-wrap">
-                <Button variant="destructive" size="sm" onClick={skipPlayer} disabled={actionInProgress}>
-                  <SkipForward className="w-3.5 h-3.5 mr-1" /> Skip
-                </Button>
-                <Button variant="outline" size="sm" onClick={sellNow} disabled={actionInProgress}>
-                  Sell Now
-                </Button>
-                {room.timer_enabled && (
-                  <Button variant="outline" size="sm" onClick={() => setTimerActive(!timerActive)}>
-                    {timerActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  </Button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="scoreboard-border rounded-xl p-6 text-center">
-              <p className="font-display text-sm text-muted-foreground tracking-wider">
-                {room.status === "lobby" ? "SELECT A PLAYER TO START BIDDING" : "SELECT NEXT PLAYER"}
+      {/* Migration warning banner if database is missing additive tables */}
+      {migrationNeeded && (
+        <div className="mx-3 sm:mx-5 mt-3 p-3 rounded-xl border border-secondary/40 bg-secondary/10 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-secondary shrink-0 mt-0.5" />
+            <div className="text-foreground/90 space-y-0.5 min-w-0">
+              <p>
+                <strong>Database update required:</strong> Run{" "}
+                <span className="font-mono break-all">supabase/migrations/20261219010000_host_management_features.sql</span>{" "}
+                in your Supabase SQL Editor.
               </p>
-            </div>
-          )}
-
-          {/* Slot selection & player cards */}
-          <div>
-            <div className="flex items-center gap-2 mb-3 flex-wrap">
-              {slots.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setActiveSlot(s)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-display tracking-wider transition-all ${
-                    activeSlot === s
-                      ? "bg-primary/10 text-primary border border-primary/30"
-                      : "bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  SLOT {s}
-                </button>
-              ))}
-              {slots.length === 0 && <p className="text-xs text-muted-foreground">No slots yet. Go to Slots tab to add players.</p>}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {slotPlayers.map((player) => (
-                <PlayerCard
-                  key={player.id}
-                  player={player}
-                  team={player.sold_to_team_id ? teams.find((t) => t.id === player.sold_to_team_id) : undefined}
-                  onStartBidding={() => startBidding(player)}
-                  onReAuction={() => reAuction(player)}
-                  isAdmin
-                  disabled={!!currentPlayer || actionInProgress}
-                />
-              ))}
+              {migrationErrorDetail && (
+                <p className="text-[11px] text-muted-foreground font-mono break-words">
+                  {migrationErrorDetail} (connected database: {supabaseProjectRef})
+                </p>
+              )}
             </div>
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 sm:h-7 text-xs shrink-0 self-end sm:self-center"
+            onClick={() => void fetchData()}
+          >
+            Recheck
+          </Button>
+        </div>
+      )}
 
-          {/* Bid Log */}
-          <div>
-            <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">BID LOG</h3>
-            <BidLog bids={bids.slice(0, 15)} teams={teams} players={players} />
-          </div>
-        </TabsContent>
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+        {/* Desktop left sidebar */}
+        <aside className="hidden lg:flex lg:w-60 shrink-0 flex-col border-r border-border/50 bg-card/30 p-3 gap-1">
+          <Button
+            variant="neon"
+            className="w-full h-10 mb-2 text-xs font-medium justify-center"
+            onClick={() => openAddPlayer("boys", null)}
+          >
+            <Plus className="w-4 h-4 mr-1.5" /> Add Player
+          </Button>
 
-        {/* Slots Tab */}
-        <TabsContent value="slots" className="flex-1 overflow-y-auto p-4 space-y-4 mt-0">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-xs tracking-widest text-muted-foreground">MANAGE SLOTS</h3>
-            <Button variant="neon" size="sm" onClick={handleCreateSlot} className="text-xs">
-              <Plus className="w-3.5 h-3.5 mr-1" /> New Slot
-            </Button>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {(slots.length > 0 ? slots : [activeSlot]).map((s) => (
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            const count = sectionCount(item.id);
+            return (
               <button
-                key={s}
-                onClick={() => setActiveSlot(s)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-display tracking-wider transition-all ${
-                  activeSlot === s
-                    ? "bg-primary/10 text-primary border border-primary/30"
-                    : "bg-muted text-muted-foreground hover:text-foreground"
+                key={item.id}
+                onClick={() => navigateSection(item.id)}
+                className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
                 }`}
               >
-                SLOT {s} ({players.filter((p) => p.slot === s).length})
+                <span className="flex items-center gap-2.5 min-w-0 truncate">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {count !== null && (
+                  <span className="text-[11px] tabular-nums opacity-75">{count}</span>
+                )}
               </button>
-            ))}
-          </div>
+            );
+          })}
+        </aside>
 
-          <form onSubmit={handleAddSlotWithPlayer} className="scoreboard-border rounded-xl p-4 space-y-3">
-            <h4 className="font-display text-xs tracking-widest text-muted-foreground flex items-center gap-2">
-              <Plus className="w-3.5 h-3.5" /> ADD PLAYER TO SLOT {activeSlot}
-            </h4>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs text-foreground/70">Player Name</Label>
-                <Input value={newPlayerName} onChange={(e) => setNewPlayerName(e.target.value)} required className="bg-muted border-border mt-1 text-sm" placeholder="Virat K." />
-              </div>
-              <div>
-                <Label className="text-xs text-foreground/70">Category</Label>
-                <select value={newPlayerCategory} onChange={(e) => setNewPlayerCategory(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
-                  <option>Batsman</option>
-                  <option>Bowler</option>
-                  <option>All-Rounder</option>
-                  <option>Wicket-Keeper</option>
-                </select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs text-foreground/70">Batting Hand</Label>
-                <select value={newBattingHand} onChange={(e) => setNewBattingHand(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
-                  <option value="Right">Right-handed</option>
-                  <option value="Left">Left-handed</option>
-                </select>
-              </div>
-              <div>
-                <Label className="text-xs text-foreground/70">Player Role</Label>
-                <select value={newPlayerRole} onChange={(e) => setNewPlayerRole(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
-                  <option value="">— Select —</option>
-                  <option value="Batsman">Batsman</option>
-                  <option value="Bowler">Bowler</option>
-                  <option value="All-rounder">All-rounder</option>
-                  <option value="Wicketkeeper">Wicketkeeper</option>
-                </select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs text-foreground/70">Bowling Type</Label>
-                <select value={newBowlingType} onChange={(e) => setNewBowlingType(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
-                  <option value="">— None —</option>
-                  <option value="Fast">Fast</option>
-                  <option value="Medium">Medium Pacer</option>
-                  <option value="Spin">Spin</option>
-                </select>
-              </div>
-              <div>
-                <Label className="text-xs text-foreground/70">Bowling Arm</Label>
-                <select value={newBowlingArm} onChange={(e) => setNewBowlingArm(e.target.value)} className="w-full h-9 mt-1 px-3 rounded-md bg-muted border border-border text-foreground text-sm">
-                  <option value="">— None —</option>
-                  <option value="Right">Right-arm</option>
-                  <option value="Left">Left-arm</option>
-                </select>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <Switch checked={newIsWicketkeeper} onCheckedChange={setNewIsWicketkeeper} />
-                <Label className="text-xs text-foreground/70">Wicketkeeper</Label>
-              </div>
-              <div className="ml-auto">
-                <Label className="text-xs text-foreground/70">Base Price (₹L)</Label>
-                <Input value={newSlotBase} onChange={(e) => setNewSlotBase(e.target.value)} type="number" min="1" className="bg-muted border-border mt-1 text-sm w-28" />
-              </div>
-            </div>
-            <Button type="submit" variant="neon" size="sm" className="text-xs">Add Player</Button>
-          </form>
-
-          <div className="space-y-2">
-            {slotPlayers.map((p) => (
-              <div key={p.id} className="scoreboard-border rounded-lg p-3 flex items-center justify-between">
-                <div>
-                  <span className="text-sm font-medium text-foreground">{p.name}</span>
-                  <span className="text-xs text-muted-foreground ml-2">{p.category}</span>
+        {/* Main workspace */}
+        <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 lg:pb-8 space-y-5 max-w-6xl w-full mx-auto">
+          {/* 1. Overview */}
+          {activeSection === "overview" && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                <div className="scoreboard-border rounded-2xl p-3.5 sm:p-4">
+                  <p className="text-xs text-muted-foreground">Players</p>
+                  <p className="text-2xl font-display font-bold text-foreground tabular-nums mt-1">{players.length}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                    {boysPlayers.length} Boys · {girlsPlayers.length} Girls
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-display text-secondary tabular-nums">₹{p.base_price}L</span>
-                  {p.status === "unsold" && (
-                    <Button variant="ghost" size="sm" onClick={() => deletePlayer(p.id)} className="h-7 w-7 p-0 text-destructive/60 hover:text-destructive">
-                      <Trash2 className="w-3.5 h-3.5" />
+                <div className="scoreboard-border rounded-2xl p-3.5 sm:p-4">
+                  <p className="text-xs text-muted-foreground">Sold</p>
+                  <p className="text-2xl font-display font-bold text-secondary tabular-nums mt-1">{soldPlayers.length}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums truncate">
+                    {formatCurrency(totalSpentAllTeams)} spent
+                  </p>
+                </div>
+                <div className="scoreboard-border rounded-2xl p-3.5 sm:p-4">
+                  <p className="text-xs text-muted-foreground">Unsold</p>
+                  <p className="text-2xl font-display font-bold text-foreground tabular-nums mt-1">{unsoldPlayers.length}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                    {poolPlayers.length} in pool · {allocatedPlayers.length} alloc
+                  </p>
+                </div>
+                <div className="scoreboard-border rounded-2xl p-3.5 sm:p-4">
+                  <p className="text-xs text-muted-foreground">Teams</p>
+                  <p className="text-2xl font-display font-bold text-neon-green tabular-nums mt-1">{teams.length}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                    {slots.length} slot{slots.length === 1 ? "" : "s"} · {generalPlayers.length} general
+                  </p>
+                </div>
+              </div>
+
+              {currentPlayer ? (
+                <ManualSellPanel
+                  activePlayer={currentPlayer}
+                  teams={teams}
+                  allPlayers={players}
+                  slots={slots}
+                  busy={busy}
+                  onSell={handleManualSell}
+                  onMarkUnsold={handleMarkUnsold}
+                />
+              ) : (
+                <div className="scoreboard-border rounded-2xl p-5 sm:p-6 space-y-4">
+                  <div className="space-y-1 text-center">
+                    <h2 className="font-display text-sm sm:text-base text-foreground tracking-wide">
+                      No player on the block
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      Add players or open Live Auction to start bidding manually.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <Button variant="neon" className="h-11 text-sm" onClick={() => navigateSection("auction")}>
+                      <Gavel className="w-4 h-4 mr-1.5" /> Live Auction
                     </Button>
+                    <Button variant="outline" className="h-11 text-sm" onClick={() => openAddPlayer("boys", null)}>
+                      <Plus className="w-4 h-4 mr-1.5" /> Add Player
+                    </Button>
+                    <Button variant="outline" className="h-11 text-sm" onClick={() => navigateSection("csv")}>
+                      <Upload className="w-4 h-4 mr-1.5" /> Bulk CSV
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div className="scoreboard-border rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-foreground">Team Budgets</h3>
+                    <button
+                      type="button"
+                      onClick={() => navigateSection("teams")}
+                      className="text-xs text-primary hover:underline"
+                    >
+                      Manage
+                    </button>
+                  </div>
+                  {teams.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      No teams joined yet. Share code <strong className="font-mono text-foreground">{room.code}</strong> or tap Invite above.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-border/40">
+                      {teams.map((t) => {
+                        const st = computeTeamStats(t, players);
+                        return (
+                          <div key={t.id} className="flex items-center justify-between py-2.5 gap-3 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-medium text-foreground text-sm truncate">{t.logo_emoji} {t.name}</p>
+                              <p className="text-[11px] text-muted-foreground tabular-nums">
+                                {st.soldPlayers.length} sold{st.allocatedPlayers.length > 0 ? ` · ${st.allocatedPlayers.length} allocated` : ""}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="font-display font-bold text-secondary tabular-nums">{formatCurrency(st.remainingBudget)}</p>
+                              <p className="text-[11px] text-muted-foreground tabular-nums">Spent {formatCurrency(st.totalSpent)}</p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
-              </div>
-            ))}
-            {slotPlayers.length === 0 && (
-              <p className="text-sm text-muted-foreground text-center py-4">No players in this slot yet</p>
-            )}
-          </div>
-        </TabsContent>
 
-        {/* Teams Tab */}
-        <TabsContent value="teams" className="flex-1 overflow-y-auto p-4 space-y-3 mt-0">
-          <h3 className="font-display text-xs tracking-widest text-muted-foreground">TEAMS ({teams.length})</h3>
-          {teams.map((team) => (
-            <div key={team.id} className="space-y-2">
-              <TeamPanel team={team} players={players.filter((p) => p.sold_to_team_id === team.id)} />
-              <div className="flex items-center gap-2 px-1">
-                {editingBudget === team.id ? (
-                  <>
-                    <Input
-                      type="number"
-                      value={budgetValue}
-                      onChange={(e) => setBudgetValue(e.target.value)}
-                      className="bg-muted border-border text-sm h-8 w-32"
-                      placeholder="New budget"
-                    />
-                    <Button size="sm" variant="neon" className="h-8 text-xs" onClick={() => updateTeamBudget(team.id, parseInt(budgetValue))}>
-                      Save
-                    </Button>
-                    <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setEditingBudget(null)}>
-                      Cancel
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 text-xs text-muted-foreground"
-                    onClick={() => { setEditingBudget(team.id); setBudgetValue(String(team.budget)); }}
-                  >
-                    Edit Budget
-                  </Button>
-                )}
+                <div className="scoreboard-border rounded-2xl p-4 sm:p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-foreground">Recent Sales</h3>
+                  <BidLog bids={bids.slice(0, 12)} teams={teams} players={players} />
+                </div>
               </div>
-            </div>
-          ))}
-          {teams.length === 0 && <p className="text-sm text-muted-foreground text-center py-8">No teams have joined yet. Share the room code!</p>}
-        </TabsContent>
-
-        {/* Results Tab */}
-        <TabsContent value="results" className="flex-1 overflow-y-auto p-4 mt-0">
-          <h3 className="font-display text-xs tracking-widest text-muted-foreground mb-3">AUCTION RESULTS</h3>
-          {soldPlayers.length === 0 ? (
-            <p className="text-sm text-muted-foreground text-center py-8">No players sold yet</p>
-          ) : (
-            <div className="scoreboard-border rounded-xl overflow-hidden">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border/50 text-muted-foreground">
-                    <th className="text-left p-3 font-medium text-xs font-display tracking-wider">Player</th>
-                    <th className="text-left p-3 font-medium text-xs font-display tracking-wider">Team</th>
-                    <th className="text-right p-3 font-medium text-xs font-display tracking-wider">Price</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {soldPlayers.map((p) => {
-                    const team = teams.find((t) => t.id === p.sold_to_team_id);
-                    return (
-                      <tr key={p.id} className="border-b border-border/30 last:border-0">
-                        <td className="p-3">
-                          <div className="font-medium text-foreground">{p.name}</div>
-                          <div className="text-xs text-muted-foreground">{p.category}</div>
-                        </td>
-                        <td className="p-3 text-foreground/80">{team?.logo_emoji} {team?.name}</td>
-                        <td className="p-3 text-right font-display font-bold text-secondary tabular-nums">₹{p.sold_price}L</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
             </div>
           )}
 
-          <h3 className="font-display text-xs tracking-widest text-muted-foreground mt-6 mb-3">TEAM SUMMARY</h3>
-          <div className="space-y-2">
-            {teams.map((team) => {
-              const teamPlayers = players.filter((p) => p.sold_to_team_id === team.id);
-              const spent = team.budget - team.remaining_budget;
-              return (
-                <div key={team.id} className="scoreboard-border rounded-lg p-3 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg">{team.logo_emoji}</span>
-                    <div>
-                      <p className="text-sm font-medium text-foreground">{team.name}</p>
-                      <p className="text-xs text-muted-foreground">{teamPlayers.length} players</p>
-                    </div>
+          {/* 2. Live Auction */}
+          {activeSection === "auction" && (
+            <div className="space-y-4">
+              {currentPlayer ? (
+                <ManualSellPanel
+                  activePlayer={currentPlayer}
+                  teams={teams}
+                  allPlayers={players}
+                  slots={slots}
+                  busy={busy}
+                  onSell={handleManualSell}
+                  onMarkUnsold={handleMarkUnsold}
+                />
+              ) : (
+                <div className="scoreboard-border rounded-2xl p-5 text-center space-y-1">
+                  <h2 className="font-display text-sm sm:text-base text-primary tracking-wide">
+                    Pick a player to start bidding
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Manual host control — no timer or automatic selling.
+                  </p>
+                </div>
+              )}
+
+              <div className="scoreboard-border rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={auctionSearch}
+                      onChange={(e) => setAuctionSearch(e.target.value)}
+                      placeholder="Search pool player..."
+                      className="pl-9 bg-muted border-border text-sm h-11 sm:h-9"
+                    />
                   </div>
-                  <div className="text-right">
-                    <p className="text-sm font-display font-bold text-secondary tabular-nums">₹{spent}L spent</p>
-                    <p className="text-xs text-muted-foreground">₹{team.remaining_budget}L left</p>
+                  <div className="flex gap-2">
+                    <select
+                      value={auctionGenderFilter}
+                      onChange={(e) => setAuctionGenderFilter(e.target.value as typeof auctionGenderFilter)}
+                      className="flex-1 sm:flex-none h-11 sm:h-9 px-3 rounded-md bg-muted border border-border text-sm sm:text-xs text-foreground"
+                    >
+                      <option value="all">All groups</option>
+                      <option value="boys">Boys</option>
+                      <option value="girls">Girls</option>
+                    </select>
+                    <select
+                      value={auctionSlotFilter}
+                      onChange={(e) => setAuctionSlotFilter(e.target.value)}
+                      className="flex-1 sm:flex-none h-11 sm:h-9 px-3 rounded-md bg-muted border border-border text-sm sm:text-xs text-foreground"
+                    >
+                      <option value="all">All slots</option>
+                      <option value="general">General ({generalPlayers.filter(isAuctionPoolPlayer).length})</option>
+                      {slots.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({poolPlayers.filter((p) => p.slot_id === s.id).length})
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
+
+                {auctionSelectablePlayers.length === 0 ? (
+                  <p className="text-xs text-muted-foreground text-center py-6">
+                    No players remaining in the auction pool matching your filter.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[460px] overflow-y-auto pr-0.5">
+                    {auctionSelectablePlayers.slice(0, 90).map((player) => (
+                      <PlayerCard
+                        key={player.id}
+                        player={player}
+                        slotName={getSlotLabel(player, slots)}
+                        isAdmin
+                        disabled={Boolean(currentPlayer) || busy}
+                        onStartBidding={() => void handleStartBidding(player)}
+                        onMarkUnsold={() => void handleMarkUnsold(player)}
+                      />
+                    ))}
+                  </div>
+                )}
+                {auctionSelectablePlayers.length > 90 && (
+                  <p className="text-xs text-muted-foreground">
+                    Showing first 90 of {auctionSelectablePlayers.length} players. Filter by slot or search to narrow down.
+                  </p>
+                )}
+              </div>
+
+              <div className="scoreboard-border rounded-2xl p-4 sm:p-5 space-y-3">
+                <h3 className="text-sm font-semibold text-foreground">Activity Log</h3>
+                <AuditLogPanel logs={auditLogs} players={players} teams={teams} />
+              </div>
+            </div>
+          )}
+
+          {/* 3. All Players */}
+          {activeSection === "players" && (
+            <PlayerListSection
+              title="All Players"
+              subtitle="Add, edit, filter, move slots, or remove players across both groups."
+              players={players}
+              slots={slots}
+              teams={teams}
+              hasActivePlayer={Boolean(currentPlayer)}
+              busy={busy}
+              onAddPlayer={() => openAddPlayer("boys", null)}
+              onEditPlayer={openEditPlayer}
+              onEditSoldPlayer={(p) => setEditingSoldPlayer(p)}
+              onDeletePlayer={(p) => void handleDeletePlayer(p)}
+              onMoveSlot={(id, slotId) => void handleMoveSlot(id, slotId)}
+              onStartBidding={(p) => void handleStartBidding(p)}
+              onMarkUnsold={(p) => void handleMarkUnsold(p)}
+              onReturnToPool={(p) => void handleReturnToPool(p)}
+            />
+          )}
+
+          {/* 4. Bulk CSV Upload */}
+          {activeSection === "csv" && (
+            <BulkCsvUpload
+              roomId={roomId!}
+              existingPlayers={players}
+              onImported={() => void fetchData()}
+            />
+          )}
+
+          {/* 5. Boys Players */}
+          {activeSection === "boys" && (
+            <PlayerListSection
+              title="Boys Players"
+              subtitle="All players in the Boys group."
+              players={boysPlayers}
+              slots={slots}
+              teams={teams}
+              showGenderFilter={false}
+              addButtonLabel="Add Boys Player"
+              hasActivePlayer={Boolean(currentPlayer)}
+              busy={busy}
+              onAddPlayer={() => openAddPlayer("boys", null)}
+              onEditPlayer={openEditPlayer}
+              onEditSoldPlayer={(p) => setEditingSoldPlayer(p)}
+              onDeletePlayer={(p) => void handleDeletePlayer(p)}
+              onMoveSlot={(id, slotId) => void handleMoveSlot(id, slotId)}
+              onStartBidding={(p) => void handleStartBidding(p)}
+              onMarkUnsold={(p) => void handleMarkUnsold(p)}
+              onReturnToPool={(p) => void handleReturnToPool(p)}
+            />
+          )}
+
+          {/* 6. Girls Players */}
+          {activeSection === "girls" && (
+            <PlayerListSection
+              title="Girls Players"
+              subtitle="All players in the Girls group."
+              players={girlsPlayers}
+              slots={slots}
+              teams={teams}
+              showGenderFilter={false}
+              addButtonLabel="Add Girls Player"
+              hasActivePlayer={Boolean(currentPlayer)}
+              busy={busy}
+              onAddPlayer={() => openAddPlayer("girls", null)}
+              onEditPlayer={openEditPlayer}
+              onEditSoldPlayer={(p) => setEditingSoldPlayer(p)}
+              onDeletePlayer={(p) => void handleDeletePlayer(p)}
+              onMoveSlot={(id, slotId) => void handleMoveSlot(id, slotId)}
+              onStartBidding={(p) => void handleStartBidding(p)}
+              onMarkUnsold={(p) => void handleMarkUnsold(p)}
+              onReturnToPool={(p) => void handleReturnToPool(p)}
+            />
+          )}
+
+          {/* 7. Slot Management */}
+          {activeSection === "slots" && (
+            <SlotManager
+              roomId={roomId!}
+              players={players}
+              slots={slots}
+              onChanged={() => void fetchData()}
+            />
+          )}
+
+          {/* 8. General Slot */}
+          {activeSection === "general" && (
+            <PlayerListSection
+              title="General Slot"
+              subtitle="Players not yet assigned to a specific slot appear here automatically."
+              players={generalPlayers}
+              slots={slots}
+              teams={teams}
+              addButtonLabel="Add Player"
+              hasActivePlayer={Boolean(currentPlayer)}
+              busy={busy}
+              onAddPlayer={() => openAddPlayer("boys", null)}
+              onEditPlayer={openEditPlayer}
+              onEditSoldPlayer={(p) => setEditingSoldPlayer(p)}
+              onDeletePlayer={(p) => void handleDeletePlayer(p)}
+              onMoveSlot={(id, slotId) => void handleMoveSlot(id, slotId)}
+              onStartBidding={(p) => void handleStartBidding(p)}
+              onMarkUnsold={(p) => void handleMarkUnsold(p)}
+              onReturnToPool={(p) => void handleReturnToPool(p)}
+            />
+          )}
+
+          {/* 9. Unsold Players */}
+          {activeSection === "unsold" && (
+            <UnsoldManager
+              players={players}
+              slots={slots}
+              teams={teams}
+              busy={busy}
+              onReturnToPool={handleReturnToPool}
+              onConfirmRandomAllocation={handleConfirmRandomAllocation}
+              onUndoAllocation={handleUndoAllocation}
+              onReassignAllocation={handleReassignAllocation}
+            />
+          )}
+
+          {/* 10. Teams & Budgets */}
+          {activeSection === "teams" && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="font-display text-base text-foreground tracking-wide">
+                  Teams <span className="text-muted-foreground tabular-nums">({teams.length})</span>
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Spending and remaining purse are calculated directly from sold players.
+                </p>
+              </div>
+              {teams.length === 0 ? (
+                <div className="scoreboard-border rounded-2xl p-8 text-center text-sm text-muted-foreground">
+                  No teams joined yet. Share code <strong className="font-mono text-foreground">{room.code}</strong> or tap Invite.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {teams.map((team) => {
+                    const stats = computeTeamStats(team, players);
+                    return (
+                      <div key={team.id} className="scoreboard-border rounded-2xl p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-2xl shrink-0">{team.logo_emoji}</span>
+                            <div className="min-w-0">
+                              <h3 className="font-semibold text-foreground truncate">{team.name}</h3>
+                              <p className="text-xs text-muted-foreground tabular-nums">
+                                {stats.soldPlayers.length} sold{stats.allocatedPlayers.length > 0 ? ` · ${stats.allocatedPlayers.length} alloc` : ""}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-lg font-display font-bold text-secondary tabular-nums">
+                              {formatCurrency(stats.remainingBudget)}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">Remaining</p>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="rounded-lg bg-muted/40 p-2.5">
+                            <span className="text-muted-foreground block text-[11px]">Total budget</span>
+                            <span className="font-medium tabular-nums text-foreground">{formatCurrency(team.budget)}</span>
+                          </div>
+                          <div className="rounded-lg bg-muted/40 p-2.5">
+                            <span className="text-muted-foreground block text-[11px]">Total spent</span>
+                            <span className="font-medium text-neon-green tabular-nums">{formatCurrency(stats.totalSpent)}</span>
+                          </div>
+                        </div>
+                        {editingBudgetTeamId === team.id ? (
+                          <div className="flex items-center gap-2">
+                            <Input
+                              type="number"
+                              inputMode="numeric"
+                              min="0"
+                              value={budgetInput}
+                              onChange={(e) => setBudgetInput(e.target.value)}
+                              className="h-10 sm:h-8 flex-1 bg-muted border-border text-sm tabular-nums"
+                            />
+                            <Button size="sm" variant="neon" className="h-10 sm:h-8 text-xs" disabled={busy} onClick={() => void handleUpdateBudget(team.id)}>
+                              Save
+                            </Button>
+                            <Button size="sm" variant="ghost" className="h-10 sm:h-8 text-xs" onClick={() => setEditingBudgetTeamId(null)}>
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-10 sm:h-8 w-full sm:w-auto text-xs"
+                            onClick={() => {
+                              setEditingBudgetTeamId(team.id);
+                              setBudgetInput(String(team.budget));
+                            }}
+                          >
+                            Edit Budget
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 11. Team Squads */}
+          {activeSection === "team-players" && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="font-display text-base text-foreground tracking-wide">Team Squads</h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Tap Edit on any sold player to transfer teams or adjust the final bid price.
+                </p>
+              </div>
+              {teams.length === 0 ? (
+                <div className="scoreboard-border rounded-2xl p-8 text-center text-sm text-muted-foreground">
+                  No teams registered yet.
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {teams.map((team) => (
+                    <TeamPanel
+                      key={team.id}
+                      team={team}
+                      players={players}
+                      isAdmin
+                      allTeams={teams}
+                      onEditSoldPlayer={(p) => setEditingSoldPlayer(p)}
+                      onUndoAllocation={(p) => void handleUndoAllocation(p)}
+                      onReassignAllocation={(p, newTeamId) => void handleReassignAllocation(p, newTeamId)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Mobile fixed bottom tab bar (64px) */}
+      <nav
+        aria-label="Host navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-card/95 backdrop-blur-md border-t border-border/60 grid grid-cols-5 items-center"
+      >
+        {MOBILE_PRIMARY_IDS.map((id) => {
+          const item = NAV_ITEMS.find((n) => n.id === id)!;
+          const Icon = item.icon;
+          const active = activeSection === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => navigateSection(id)}
+              className={`flex flex-col items-center justify-center gap-1 h-full min-h-[44px] transition-colors ${
+                active ? "text-primary" : "text-muted-foreground"
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[11px] font-medium leading-none">{item.shortLabel}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMoreSheetOpen(true)}
+          className={`flex flex-col items-center justify-center gap-1 h-full min-h-[44px] transition-colors ${
+            secondaryNavActive ? "text-primary" : "text-muted-foreground"
+          }`}
+        >
+          <Menu className="w-5 h-5" />
+          <span className="text-[11px] font-medium leading-none">More</span>
+        </button>
+      </nav>
+
+      {/* Mobile bottom sheet with all host tools */}
+      <Sheet open={moreSheetOpen} onOpenChange={setMoreSheetOpen}>
+        <SheetContent
+          side="bottom"
+          className="bg-card border-border rounded-t-3xl max-h-[82dvh] overflow-y-auto px-4 pb-8 pt-4"
+        >
+          <div className="w-10 h-1 rounded-full bg-muted-foreground/30 mx-auto mb-3" />
+          <SheetHeader className="text-left pb-3">
+            <SheetTitle className="font-display text-sm text-foreground tracking-wide">
+              Host Menu
+            </SheetTitle>
+            <SheetDescription className="text-xs text-muted-foreground">
+              Manage players, categories, slots, and CSV imports.
+            </SheetDescription>
+          </SheetHeader>
+
+          <Button
+            variant="neon"
+            className="w-full h-12 text-sm font-medium mb-3"
+            onClick={() => openAddPlayer("boys", null)}
+          >
+            <Plus className="w-4 h-4 mr-1.5" /> Add Player
+          </Button>
+
+          <div className="divide-y divide-border/40 border border-border/50 rounded-2xl overflow-hidden bg-muted/20">
+            {NAV_ITEMS.filter((item) => !MOBILE_PRIMARY_IDS.includes(item.id)).map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              const count = sectionCount(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateSection(item.id)}
+                  className={`w-full flex items-center justify-between gap-3 px-4 min-h-[52px] text-sm transition-colors ${
+                    active ? "bg-primary/10 text-primary font-medium" : "text-foreground hover:bg-muted/40"
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                    {count !== null && <span>{count}</span>}
+                    <ChevronRight className="w-4 h-4 opacity-60" />
+                  </span>
+                </button>
               );
             })}
           </div>
-        </TabsContent>
+        </SheetContent>
+      </Sheet>
 
-        {/* Settings Tab */}
-        <TabsContent value="settings" className="flex-1 overflow-y-auto p-4 space-y-6 mt-0">
-          <h3 className="font-display text-xs tracking-widest text-muted-foreground">AUCTION SETTINGS</h3>
+      {/* Add / Edit Player Modal */}
+      <PlayerFormDialog
+        open={playerFormOpen}
+        onOpenChange={setPlayerFormOpen}
+        player={editingPlayer}
+        defaultGender={formDefaultGender}
+        defaultSlotId={formDefaultSlotId}
+        slots={slots}
+        onSubmit={handleSavePlayer}
+      />
 
-          <div className="scoreboard-border rounded-xl p-5 space-y-4">
-            <div className="flex items-center gap-2 mb-1">
-              <Timer className="w-4 h-4 text-primary" />
-              <h4 className="font-display text-sm font-semibold text-foreground tracking-wider">TIMER CONTROL</h4>
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-foreground">Enable Timer</p>
-                <p className="text-xs text-muted-foreground">Auto-sell when timer expires</p>
-              </div>
-              <Switch
-                checked={room.timer_enabled}
-                onCheckedChange={(checked) => updateAuctionSetting("timer_enabled", checked)}
-              />
-            </div>
-            {room.timer_enabled && (
-              <div>
-                <Label className="text-xs text-foreground/70">Timer Duration (seconds)</Label>
-                <Input
-                  type="number"
-                  min="5"
-                  max="120"
-                  defaultValue={room.timer_duration}
-                  onBlur={(e) => {
-                    const val = parseInt(e.target.value) || 15;
-                    if (val !== room.timer_duration) updateAuctionSetting("timer_duration", val);
-                  }}
-                  className="bg-muted border-border mt-1 text-sm w-32"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="scoreboard-border rounded-xl p-5 space-y-4">
-            <div className="flex items-center gap-2 mb-1">
-              <Gavel className="w-4 h-4 text-primary" />
-              <h4 className="font-display text-sm font-semibold text-foreground tracking-wider">AUCTION MODE</h4>
-            </div>
-            <div className="grid gap-3">
-              <button
-                onClick={() => updateAuctionSetting("auction_mode", "online")}
-                className={`text-left p-4 rounded-lg border transition-all ${
-                  room.auction_mode !== "physical"
-                    ? "border-primary/50 bg-primary/10"
-                    : "border-border/50 bg-muted/30 hover:bg-muted/50"
-                }`}
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <Wifi className="w-4 h-4 text-primary" />
-                  <span className="text-sm font-semibold text-foreground">Online Mode</span>
-                </div>
-                <p className="text-xs text-muted-foreground">Team owners bid in real-time using bid buttons</p>
-              </button>
-              <button
-                onClick={() => updateAuctionSetting("auction_mode", "physical")}
-                className={`text-left p-4 rounded-lg border transition-all ${
-                  room.auction_mode === "physical"
-                    ? "border-primary/50 bg-primary/10"
-                    : "border-border/50 bg-muted/30 hover:bg-muted/50"
-                }`}
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <Hand className="w-4 h-4 text-secondary" />
-                  <span className="text-sm font-semibold text-foreground">Physical Mode</span>
-                </div>
-                <p className="text-xs text-muted-foreground">In-person bidding — team owners enter final bid manually via custom input only</p>
-              </button>
-            </div>
-          </div>
-
-          <div className="scoreboard-border rounded-xl p-5 space-y-3">
-            <h4 className="font-display text-sm font-semibold text-foreground tracking-wider">BID INCREMENT</h4>
-            <div>
-              <Label className="text-xs text-foreground/70">Increment Amount (₹L)</Label>
-              <Input
-                type="number"
-                min="1"
-                defaultValue={room.bid_increment}
-                onBlur={(e) => {
-                  const val = parseInt(e.target.value) || 200;
-                  if (val !== room.bid_increment) updateAuctionSetting("bid_increment", val);
-                }}
-                className="bg-muted border-border mt-1 text-sm w-32"
-              />
-            </div>
-          </div>
-        </TabsContent>
-      </Tabs>
+      {/* Edit Sold Player Modal */}
+      <EditSoldPlayerDialog
+        open={Boolean(editingSoldPlayer)}
+        onOpenChange={(open) => {
+          if (!open) setEditingSoldPlayer(null);
+        }}
+        player={editingSoldPlayer}
+        teams={teams}
+        allPlayers={players}
+        onConfirm={handleEditSoldConfirm}
+      />
     </div>
   );
 }

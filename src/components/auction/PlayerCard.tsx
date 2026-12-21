@@ -1,6 +1,7 @@
 import type { Tables } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
-import { Play, RotateCcw } from "lucide-react";
+import { Play, RotateCcw, Pencil, UserX } from "lucide-react";
+import { formatCurrency, getGenderLabel, getPlayerTags, isMarkedUnsold } from "@/lib/auctionCalc";
 
 type Player = Tables<"players">;
 type Team = Tables<"teams">;
@@ -8,76 +9,117 @@ type Team = Tables<"teams">;
 interface Props {
   player: Player;
   team?: Team;
+  allocatedTeam?: Team;
+  slotName?: string;
   isAdmin?: boolean;
   disabled?: boolean;
   onStartBidding?: () => void;
-  onReAuction?: () => void;
+  onMarkUnsold?: () => void;
+  onReturnToPool?: () => void;
+  onEditSold?: () => void;
 }
 
-export default function PlayerCard({ player, team, isAdmin, disabled, onStartBidding, onReAuction }: Props) {
-  const statusColors: Record<string, string> = {
-    unsold: "border-border",
+export default function PlayerCard({
+  player,
+  team,
+  allocatedTeam,
+  slotName,
+  isAdmin,
+  disabled,
+  onStartBidding,
+  onMarkUnsold,
+  onReturnToPool,
+  onEditSold,
+}: Props) {
+  const markedUnsold = isMarkedUnsold(player);
+  const statusBorders: Record<string, string> = {
+    unsold: markedUnsold ? "border-destructive/30" : "border-border",
     bidding: "border-primary/50 glow-green",
-    sold: "border-neon-gold/30 glow-gold",
+    sold: "border-neon-gold/30",
+    allocated: "border-accent/40",
     skipped: "border-destructive/30",
   };
 
-  const p = player as any;
-  const tags: string[] = [];
-  if (p.batting_hand) tags.push(`${p.batting_hand}-hand Bat`);
-  if (p.bowling_type) tags.push(`${p.bowling_arm || "Right"}-arm ${p.bowling_type}`);
-  if (p.is_wicketkeeper) tags.push("WK");
-  if (p.player_role && !tags.some(t => t.toLowerCase().includes(p.player_role.toLowerCase()))) {
-    tags.push(p.player_role);
-  }
+  const tags = getPlayerTags(player);
+  const statusText =
+    player.status === "sold"
+      ? { label: "Sold", tone: "text-secondary" }
+      : player.status === "allocated"
+        ? { label: "Allocated", tone: "text-accent" }
+        : player.status === "bidding"
+          ? { label: "Live now", tone: "text-primary" }
+          : markedUnsold
+            ? { label: "Unsold", tone: "text-destructive" }
+            : player.status === "skipped"
+              ? { label: "Skipped", tone: "text-destructive" }
+              : { label: "In pool", tone: "text-muted-foreground" };
 
   return (
-    <div className={`scoreboard-border rounded-lg p-4 transition-all duration-300 ${statusColors[player.status] || ""}`}>
-      <div className="flex items-start justify-between">
+    <div className={`scoreboard-border rounded-xl p-4 transition-colors ${statusBorders[player.status] || ""}`}>
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h4 className="font-semibold text-foreground truncate">{player.name}</h4>
-          <p className="text-xs text-muted-foreground mt-0.5">{player.category}</p>
+          <h4 className="font-semibold text-[15px] text-foreground truncate">{player.name}</h4>
+          <p className="text-xs text-muted-foreground mt-0.5 truncate">
+            {getGenderLabel(player.gender)}
+            {player.category ? ` · ${player.category}` : ""}
+            {slotName ? ` · ${slotName}` : ""}
+          </p>
           {tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-1.5">
-              {tags.map((tag) => (
-                <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                  {tag}
-                </span>
-              ))}
-            </div>
+            <p className="text-[11px] text-muted-foreground/80 mt-1 truncate">{tags.join(" · ")}</p>
           )}
         </div>
-        <div className="text-right shrink-0 ml-2">
+        <div className="text-right shrink-0">
           {player.status === "sold" ? (
             <>
-              <p className="text-sm font-display font-bold text-secondary tabular-nums">₹{player.sold_price}L</p>
-              <p className="text-xs text-neon-green truncate max-w-[100px]">{team?.name}</p>
+              <p className="text-sm font-display font-bold text-secondary tabular-nums">
+                {formatCurrency(player.sold_price)}
+              </p>
+              <p className="text-[11px] text-neon-green truncate max-w-[110px]">{team?.name ?? "Unknown"}</p>
+            </>
+          ) : player.status === "allocated" ? (
+            <>
+              <p className="text-xs font-medium text-accent">Allocated</p>
+              <p className="text-[11px] text-foreground/80 truncate max-w-[110px]">{allocatedTeam?.name ?? "Assigned"}</p>
             </>
           ) : (
-            <p className="text-sm font-display text-muted-foreground tabular-nums">₹{player.base_price}L</p>
+            <p className="text-sm font-medium text-foreground/90 tabular-nums">
+              {formatCurrency(player.base_price)}
+            </p>
           )}
         </div>
       </div>
 
-      <div className="flex items-center justify-between mt-3">
-        <span className={`text-xs font-display tracking-wider px-2 py-0.5 rounded ${
-          player.status === "sold" ? "bg-neon-gold/10 text-secondary" :
-          player.status === "bidding" ? "bg-primary/10 text-primary" :
-          player.status === "skipped" ? "bg-destructive/10 text-destructive" :
-          "bg-muted text-muted-foreground"
-        }`}>
-          {player.status.toUpperCase()}
-        </span>
+      <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-border/40">
+        <span className={`text-xs font-medium ${statusText.tone}`}>{statusText.label}</span>
 
-        {isAdmin && player.status === "unsold" && (
-          <Button variant="neon" size="sm" onClick={onStartBidding} disabled={disabled} className="text-xs h-7 px-2">
-            <Play className="w-3 h-3 mr-1" /> Start
-          </Button>
-        )}
-        {isAdmin && (player.status === "sold" || player.status === "skipped") && (
-          <Button variant="ghost" size="sm" onClick={onReAuction} className="text-xs h-7 px-2 text-muted-foreground">
-            <RotateCcw className="w-3 h-3 mr-1" /> Re-auction
-          </Button>
+        {isAdmin && (
+          <div className="flex items-center gap-1.5">
+            {player.status === "unsold" && onStartBidding && (
+              <Button variant="neon" size="sm" onClick={onStartBidding} disabled={disabled} className="text-xs h-9 sm:h-8 px-3">
+                <Play className="w-3.5 h-3.5 mr-1" /> Start
+              </Button>
+            )}
+            {player.status === "unsold" && !markedUnsold && onMarkUnsold && (
+              <Button variant="outline" size="sm" onClick={onMarkUnsold} className="text-xs h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive">
+                <UserX className="w-3.5 h-3.5 mr-1" /> Unsold
+              </Button>
+            )}
+            {(markedUnsold || player.status === "skipped") && onReturnToPool && (
+              <Button variant="outline" size="sm" onClick={onReturnToPool} className="text-xs h-9 sm:h-8 px-2.5 text-muted-foreground">
+                <RotateCcw className="w-3.5 h-3.5 mr-1" /> Pool
+              </Button>
+            )}
+            {player.status === "sold" && onEditSold && (
+              <Button variant="ghost" size="sm" onClick={onEditSold} className="text-xs h-9 sm:h-8 px-2.5 text-secondary">
+                <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
+              </Button>
+            )}
+            {player.status === "sold" && onReturnToPool && (
+              <Button variant="ghost" size="sm" onClick={onReturnToPool} className="text-xs h-9 sm:h-8 px-2.5 text-muted-foreground">
+                <RotateCcw className="w-3.5 h-3.5 mr-1" /> Pool
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </div>

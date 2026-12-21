@@ -1,8 +1,13 @@
 import { useCallback, useRef } from "react";
 
-const AudioCtx = typeof window !== "undefined" ? (window.AudioContext || (window as any).webkitAudioContext) : null;
+const getAudioContext = (): (typeof AudioContext) | null => {
+  if (typeof window === "undefined") return null;
+  const w = window as Window & { webkitAudioContext?: typeof AudioContext };
+  return window.AudioContext ?? w.webkitAudioContext ?? null;
+};
 
 function playTone(freq: number, duration: number, type: OscillatorType = "sine", volume = 0.15) {
+  const AudioCtx = getAudioContext();
   if (!AudioCtx) return;
   try {
     const ctx = new AudioCtx();
@@ -16,8 +21,12 @@ function playTone(freq: number, duration: number, type: OscillatorType = "sine",
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + duration);
-    setTimeout(() => ctx.close(), (duration + 0.1) * 1000);
-  } catch {}
+    setTimeout(() => {
+      void ctx.close();
+    }, (duration + 0.1) * 1000);
+  } catch {
+    // Audio playback unavailable in restricted contexts
+  }
 }
 
 export function useAuctionSounds() {
@@ -37,14 +46,10 @@ export function useAuctionSounds() {
     setTimeout(() => playTone(784, 0.25, "triangle", 0.18), 240);
   }, []);
 
-  const playCountdown = useCallback(() => {
-    playTone(600, 0.08, "square", 0.06);
-  }, []);
-
   const playStart = useCallback(() => {
     playTone(440, 0.1, "sine", 0.1);
     setTimeout(() => playTone(660, 0.15, "sine", 0.12), 100);
   }, []);
 
-  return { playBid, playSold, playCountdown, playStart };
+  return { playBid, playSold, playStart };
 }

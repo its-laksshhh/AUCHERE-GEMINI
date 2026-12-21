@@ -1,27 +1,42 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, supabaseProjectRef } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Plus, ArrowRight } from "lucide-react";
 
+const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
 function generateCode() {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => ROOM_CODE_ALPHABET[b % ROOM_CODE_ALPHABET.length]).join("");
+}
+
+function normalizeRoomCode(value: string) {
+  return value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 6);
 }
 
 export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [roomName, setRoomName] = useState("");
   const [adminName, setAdminName] = useState("");
-  const [joinCode, setJoinCode] = useState("");
+  const [joinCode, setJoinCode] = useState(() => normalizeRoomCode(searchParams.get("join") ?? ""));
   const [teamName, setTeamName] = useState("");
   const [teamEmoji, setTeamEmoji] = useState("🏏");
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const paramCode = normalizeRoomCode(searchParams.get("join") ?? "");
+    if (paramCode) setJoinCode(paramCode);
+  }, [searchParams]);
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,37 +46,91 @@ export default function Dashboard() {
       const code = generateCode();
       const { data, error } = await supabase
         .from("rooms")
-        .insert({ name: roomName, code, admin_id: user.id })
+        .insert({
+          name: roomName.trim(),
+          code,
+          admin_id: user.id,
+          auction_mode: "host",
+          timer_enabled: false,
+        })
         .select()
         .single();
       if (error) throw error;
       toast.success(`Room created! Code: ${code}`);
       navigate(`/room/${data.id}/admin`);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to create room.");
     } finally {
       setCreating(false);
     }
   };
 
+  const ensureFreshSession = async (forceRenew: boolean) => {
+    if (!forceRenew) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData.session) return sessionData.session.user;
+    } else {
+      const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+      if (!refreshErr && refreshed.session) return refreshed.session.user;
+      await supabase.auth.signOut({ scope: "local" });
+    }
+
+    const { data: anonData, error: anonErr } = await supabase.auth.signInAnonymously();
+    if (anonErr || !anonData.user) {
+      throw new Error(anonErr?.message || "Unable to connect your session. Please refresh and try again.");
+    }
+    return anonData.user;
+  };
+
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    setJoinError(null);
     setJoining(true);
     try {
-      const { data: room, error: roomErr } = await supabase
+      const normalizedCode = normalizeRoomCode(joinCode);
+      if (normalizedCode.length < 6) {
+        throw new Error("Enter the full 6-character room code.");
+      }
+
+      let activeUser = await ensureFreshSession(false);
+
+      let { data: room, error: roomErr } = await supabase
         .from("rooms")
         .select()
-        .eq("code", joinCode.toUpperCase())
-        .single();
-      if (roomErr || !room) throw new Error("Room not found. Check the code and try again.");
+        .ilike("code", normalizedCode)
+        .maybeSingle();
+
+      // If RLS silently returned 0 rows (stale/invalid JWT) or auth failed, renew session and retry once
+      if (!room) {
+        try {
+          activeUser = await ensureFreshSession(true);
+          const retry = await supabase
+            .from("rooms")
+            .select()
+            .ilike("code", normalizedCode)
+            .maybeSingle();
+          room = retry.data;
+          roomErr = retry.error;
+        } catch {
+          // Keep original lookup result/error if session renewal fails
+        }
+      }
+
+      if (roomErr) {
+        throw new Error(`Could not look up room: ${roomErr.message}`);
+      }
+      if (!room) {
+        throw new Error(
+          `Room "${normalizedCode}" not found on database "${supabaseProjectRef}". Double-check the code (0 vs O, 1 vs I) and make sure both devices are opening the same app URL.`
+        );
+      }
 
       // Check if already joined
       const { data: existing } = await supabase
         .from("teams")
         .select()
         .eq("room_id", room.id)
-        .eq("user_id", user.id)
+        .eq("user_id", activeUser.id)
         .maybeSingle();
 
       if (!existing) {
@@ -69,16 +138,18 @@ export default function Dashboard() {
           .from("teams")
           .insert({
             room_id: room.id,
-            user_id: user.id,
+            user_id: activeUser.id,
             name: teamName || "My Team",
             logo_emoji: teamEmoji,
           });
-        if (teamErr) throw teamErr;
+        if (teamErr && teamErr.code !== "23505") throw teamErr;
       }
 
       navigate(`/room/${room.id}`);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to join room.";
+      setJoinError(message);
+      toast.error(message);
     } finally {
       setJoining(false);
     }
@@ -153,11 +224,10 @@ export default function Dashboard() {
               <Label className="text-foreground/80 text-sm">Room Code</Label>
               <Input
                 value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value)}
-                placeholder="ABC123"
+                onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
+                placeholder="ABC234"
                 required
-                maxLength={6}
-                className="bg-muted border-border uppercase font-display tracking-widest text-center text-lg"
+                className="bg-muted border-border uppercase font-mono font-semibold tracking-widest text-center text-lg"
               />
             </div>
             <div className="space-y-2">
@@ -189,6 +259,11 @@ export default function Dashboard() {
                 ))}
               </div>
             </div>
+            {joinError && (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive leading-relaxed">
+                {joinError}
+              </div>
+            )}
             <Button type="submit" variant="secondary" className="w-full" disabled={joining}>
               {joining ? "Joining..." : "JOIN AUCTION"}
             </Button>

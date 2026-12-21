@@ -7,13 +7,59 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
     PostgrestVersion: "17.1"
   }
   public: {
     Tables: {
+      auction_audit_logs: {
+        Row: {
+          action: string
+          actor_id: string
+          created_at: string
+          id: string
+          new_data: Json | null
+          player_id: string | null
+          previous_data: Json | null
+          room_id: string
+        }
+        Insert: {
+          action: string
+          actor_id: string
+          created_at?: string
+          id?: string
+          new_data?: Json | null
+          player_id?: string | null
+          previous_data?: Json | null
+          room_id: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string
+          created_at?: string
+          id?: string
+          new_data?: Json | null
+          player_id?: string | null
+          previous_data?: Json | null
+          room_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "auction_audit_logs_player_id_fkey"
+            columns: ["player_id"]
+            isOneToOne: false
+            referencedRelation: "players"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "auction_audit_logs_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bids: {
         Row: {
           amount: number
@@ -23,7 +69,6 @@ export type Database = {
           room_id: string
           team_id: string
         }
-        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -66,58 +111,72 @@ export type Database = {
       }
       players: {
         Row: {
+          allocated_at: string | null
+          allocated_to_team_id: string | null
           base_price: number
           batting_hand: string | null
           bowling_arm: string | null
           bowling_type: string | null
           category: string | null
           created_at: string
+          gender: string
           id: string
           image_url: string | null
           is_wicketkeeper: boolean | null
+          marked_unsold_at: string | null
           name: string
           player_role: string | null
           room_id: string
           slot: number
+          slot_id: string | null
           sold_price: number | null
           sold_to_team_id: string | null
           status: string
           updated_at: string
         }
-        ComputedFields: never
         Insert: {
+          allocated_at?: string | null
+          allocated_to_team_id?: string | null
           base_price?: number
           batting_hand?: string | null
           bowling_arm?: string | null
           bowling_type?: string | null
           category?: string | null
           created_at?: string
+          gender?: string
           id?: string
           image_url?: string | null
           is_wicketkeeper?: boolean | null
+          marked_unsold_at?: string | null
           name: string
           player_role?: string | null
           room_id: string
           slot?: number
+          slot_id?: string | null
           sold_price?: number | null
           sold_to_team_id?: string | null
           status?: string
           updated_at?: string
         }
         Update: {
+          allocated_at?: string | null
+          allocated_to_team_id?: string | null
           base_price?: number
           batting_hand?: string | null
           bowling_arm?: string | null
           bowling_type?: string | null
           category?: string | null
           created_at?: string
+          gender?: string
           id?: string
           image_url?: string | null
           is_wicketkeeper?: boolean | null
+          marked_unsold_at?: string | null
           name?: string
           player_role?: string | null
           room_id?: string
           slot?: number
+          slot_id?: string | null
           sold_price?: number | null
           sold_to_team_id?: string | null
           status?: string
@@ -125,10 +184,24 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "players_allocated_to_team_id_fkey"
+            columns: ["allocated_to_team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "players_room_id_fkey"
             columns: ["room_id"]
             isOneToOne: false
             referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "players_slot_id_fkey"
+            columns: ["slot_id"]
+            isOneToOne: false
+            referencedRelation: "slots"
             referencedColumns: ["id"]
           },
           {
@@ -147,7 +220,6 @@ export type Database = {
           id: string
           user_id: string
         }
-        ComputedFields: never
         Insert: {
           created_at?: string
           display_name?: string | null
@@ -178,7 +250,6 @@ export type Database = {
           timer_end_at: string | null
           updated_at: string
         }
-        ComputedFields: never
         Insert: {
           admin_id: string
           auction_mode?: string
@@ -219,6 +290,41 @@ export type Database = {
           },
         ]
       }
+      slots: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          room_id: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+          room_id: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          room_id?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "slots_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       teams: {
         Row: {
           budget: number
@@ -231,7 +337,6 @@ export type Database = {
           updated_at: string
           user_id: string
         }
-        ComputedFields: never
         Insert: {
           budget?: number
           created_at?: string
@@ -269,10 +374,65 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      apply_random_allocation: {
+        Args: {
+          p_allocations: Json
+          p_room_id: string
+        }
+        Returns: number
+      }
+      edit_sold_player: {
+        Args: {
+          p_new_amount: number
+          p_new_team_id: string
+          p_player_id: string
+          p_room_id: string
+        }
+        Returns: undefined
+      }
       host_sell_player: {
         Args: {
           p_amount: number
           p_player_id: string
+          p_room_id: string
+          p_team_id: string
+        }
+        Returns: undefined
+      }
+      manual_sell_player: {
+        Args: {
+          p_amount: number
+          p_player_id: string
+          p_room_id: string
+          p_team_id: string
+        }
+        Returns: undefined
+      }
+      mark_player_unsold: {
+        Args: {
+          p_player_id: string
+          p_room_id: string
+        }
+        Returns: undefined
+      }
+      return_player_to_pool: {
+        Args: {
+          p_player_id: string
+          p_room_id: string
+        }
+        Returns: undefined
+      }
+      update_random_allocation: {
+        Args: {
+          p_new_team_id?: string | null
+          p_player_id: string
+          p_room_id: string
+        }
+        Returns: undefined
+      }
+      update_team_budget: {
+        Args: {
+          p_new_budget: number
           p_room_id: string
           p_team_id: string
         }
@@ -328,7 +488,7 @@ export type TablesInsert<
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"])
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
@@ -353,7 +513,7 @@ export type TablesUpdate<
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"])
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
@@ -370,43 +530,3 @@ export type TablesUpdate<
       ? U
       : never
     : never
-
-export type Enums<
-  DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never) = never,
-> = DefaultSchemaEnumNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
-  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
-    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
-    : never
-
-export type CompositeTypes<
-  PublicCompositeTypeNameOrOptions extends
-    | keyof DefaultSchema["CompositeTypes"]
-    | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never) = never,
-> = PublicCompositeTypeNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
-  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
-    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
-    : never
-
-export const Constants = {
-  public: {
-    Enums: {},
-  },
-} as const
