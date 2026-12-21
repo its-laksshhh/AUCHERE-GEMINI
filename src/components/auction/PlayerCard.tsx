@@ -18,6 +18,7 @@ interface Props {
   onMarkUnsold?: () => void;
   onReturnToPool?: () => void;
   onEditSold?: () => void;
+  onSelectPlayer?: (player: Player) => void;
 }
 
 export default function PlayerCard({
@@ -31,6 +32,7 @@ export default function PlayerCard({
   onMarkUnsold,
   onReturnToPool,
   onEditSold,
+  onSelectPlayer,
 }: Props) {
   const markedUnsold = isMarkedUnsold(player);
   const statusBorders: Record<string, string> = {
@@ -57,9 +59,24 @@ export default function PlayerCard({
 
   return (
     <div className={`scoreboard-border rounded-xl p-4 transition-colors ${statusBorders[player.status] || ""}`}>
-      <div className="flex items-start justify-between gap-3">
+      <div
+        className={`flex items-start justify-between gap-3 ${onSelectPlayer ? "cursor-pointer rounded-lg -m-1 p-1 hover:bg-muted/30 transition-colors" : ""}`}
+        role={onSelectPlayer ? "button" : undefined}
+        tabIndex={onSelectPlayer ? 0 : undefined}
+        onClick={onSelectPlayer ? () => onSelectPlayer(player) : undefined}
+        onKeyDown={
+          onSelectPlayer
+            ? (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectPlayer(player);
+                }
+              }
+            : undefined
+        }
+      >
         <div className="flex items-start gap-3 min-w-0">
-          <PlayerPhoto src={player.image_url} name={player.name} size="md" />
+          <PlayerPhoto key={player.id} src={player.image_url} name={player.name} size="md" />
           <div className="min-w-0">
             <h4 className="font-semibold text-[15px] text-foreground truncate">{player.name}</h4>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">

@@ -69,7 +69,7 @@ export default function ManualSellPanel({
   return (
     <div className="scoreboard-border rounded-2xl p-4 sm:p-5 glow-green space-y-4">
       <div className="flex items-center gap-3.5 sm:gap-4">
-        <PlayerPhoto src={activePlayer.image_url} name={activePlayer.name} size="lg" priority />
+        <PlayerPhoto key={activePlayer.id} src={activePlayer.image_url} name={activePlayer.name} size="lg" priority />
         <div className="space-y-1 min-w-0">
           <p className="text-xs text-primary font-medium">
             Now bidding · {getGenderLabel(activePlayer.gender)} · {getSlotLabel(activePlayer, slots)}

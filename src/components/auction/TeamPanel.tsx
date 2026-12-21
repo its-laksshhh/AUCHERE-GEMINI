@@ -11,6 +11,7 @@ interface Props {
   onEditSoldPlayer?: (player: Player) => void;
   onUndoAllocation?: (player: Player) => void;
   onReassignAllocation?: (player: Player, newTeamId: string) => void;
+  onSelectPlayer?: (player: Player) => void;
   allTeams?: Team[];
 }
 
@@ -22,6 +23,7 @@ export default function TeamPanel({
   onEditSoldPlayer,
   onUndoAllocation,
   onReassignAllocation,
+  onSelectPlayer,
   allTeams,
 }: Props) {
   const stats = computeTeamStats(team, players);
@@ -77,8 +79,23 @@ export default function TeamPanel({
                 key={p.id}
                 className="flex items-center justify-between gap-2 text-xs py-2 px-2.5 rounded-lg bg-muted/40"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                <div
+                  className={`flex items-center gap-2.5 min-w-0 flex-1 ${onSelectPlayer ? "cursor-pointer hover:opacity-85 transition-opacity" : ""}`}
+                  role={onSelectPlayer ? "button" : undefined}
+                  tabIndex={onSelectPlayer ? 0 : undefined}
+                  onClick={onSelectPlayer ? () => onSelectPlayer(p) : undefined}
+                  onKeyDown={
+                    onSelectPlayer
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectPlayer(p);
+                          }
+                        }
+                      : undefined
+                  }
+                >
+                  <PlayerPhoto key={p.id} src={p.image_url} name={p.name} size="xs" />
                   <div className="min-w-0">
                     <p className="text-foreground/95 font-medium truncate text-[13px]">{p.name}</p>
                     <p className="text-[11px] text-muted-foreground">{getGenderLabel(p.gender)}</p>
@@ -118,8 +135,23 @@ export default function TeamPanel({
                 key={p.id}
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs py-2 px-2.5 rounded-lg bg-accent/10 border border-accent/20"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                <div
+                  className={`flex items-center gap-2.5 min-w-0 flex-1 ${onSelectPlayer ? "cursor-pointer hover:opacity-85 transition-opacity" : ""}`}
+                  role={onSelectPlayer ? "button" : undefined}
+                  tabIndex={onSelectPlayer ? 0 : undefined}
+                  onClick={onSelectPlayer ? () => onSelectPlayer(p) : undefined}
+                  onKeyDown={
+                    onSelectPlayer
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectPlayer(p);
+                          }
+                        }
+                      : undefined
+                  }
+                >
+                  <PlayerPhoto key={p.id} src={p.image_url} name={p.name} size="xs" />
                   <div className="min-w-0">
                     <p className="text-foreground/95 font-medium truncate text-[13px]">{p.name}</p>
                     <p className="text-[11px] text-accent">Allocated · {getGenderLabel(p.gender)}</p>

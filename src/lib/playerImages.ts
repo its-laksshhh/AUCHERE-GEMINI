@@ -24,15 +24,24 @@ const DRIVE_ID_PATTERN = /^[a-zA-Z0-9_-]{10,120}$/;
 /**
  * In-memory cache of URL load results for the current session so ~250 players
  * don't repeatedly re-download or retry the same broken image URL across tabs.
+ * Error entries expire after 30s so transient mobile network glitches recover
+ * automatically without requiring a full page reload.
  */
-const urlLoadCache = new Map<string, "loaded" | "error">();
+const ERROR_CACHE_TTL_MS = 30_000;
+const urlLoadCache = new Map<string, { state: "loaded" | "error"; ts: number }>();
 
 export function getCachedImageState(url: string): "loaded" | "error" | undefined {
-  return urlLoadCache.get(url);
+  const entry = urlLoadCache.get(url);
+  if (!entry) return undefined;
+  if (entry.state === "error" && Date.now() - entry.ts > ERROR_CACHE_TTL_MS) {
+    urlLoadCache.delete(url);
+    return undefined;
+  }
+  return entry.state;
 }
 
 export function setCachedImageState(url: string, state: "loaded" | "error"): void {
-  urlLoadCache.set(url, state);
+  urlLoadCache.set(url, { state, ts: Date.now() });
 }
 
 export function clearImageStateCache(url?: string): void {
@@ -216,10 +225,16 @@ export function getImageCandidates(
   const parsed = parsePlayerImageUrl(storedUrl);
   if (!parsed.url) return [];
   if (parsed.driveFileId) {
-    return [
-      buildDriveThumbnailUrl(parsed.driveFileId, widthPx),
+    const candidates = [
       buildDriveFallbackUrl(parsed.driveFileId, widthPx),
+      buildDriveThumbnailUrl(parsed.driveFileId, widthPx),
     ];
+    if (widthPx >= 400) {
+      candidates.push(
+        `https://drive.usercontent.google.com/download?id=${encodeURIComponent(parsed.driveFileId)}&export=view`
+      );
+    }
+    return candidates;
   }
   return [parsed.url];
 }

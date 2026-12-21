@@ -1,14 +1,22 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  clearImageStateCache,
   extractGoogleDriveFileId,
+  getCachedImageState,
   getImageCandidates,
   parsePlayerImageUrl,
+  setCachedImageState,
 } from "@/lib/playerImages";
 import { validatePlayersCsv } from "@/lib/csvPlayers";
 
 const SAMPLE_ID = "1aBcDeFgHiJkLmNoPqRsTuVwXyZ_01234";
 
 describe("Google Drive & player image URL support", () => {
+  afterEach(() => {
+    clearImageStateCache();
+    vi.useRealTimers();
+  });
+
   it("extracts file IDs from all supported Google Drive / Google Forms URL formats", () => {
     const formats = [
       `https://drive.google.com/file/d/${SAMPLE_ID}/view?usp=sharing`,
@@ -33,15 +41,40 @@ describe("Google Drive & player image URL support", () => {
     }
   });
 
-  it("provides sized primary and fallback candidates for Google Drive images", () => {
-    const candidates = getImageCandidates(
+  it("serves direct lh3 URL first to skip Drive 302 redirects and adds download fallback for large views", () => {
+    const smallCandidates = getImageCandidates(
       `https://drive.google.com/file/d/${SAMPLE_ID}/view?usp=drive_link`,
       200
     );
-    expect(candidates).toEqual([
-      `https://drive.google.com/thumbnail?id=${SAMPLE_ID}&sz=w200`,
+    expect(smallCandidates).toEqual([
       `https://lh3.googleusercontent.com/d/${SAMPLE_ID}=w200`,
+      `https://drive.google.com/thumbnail?id=${SAMPLE_ID}&sz=w200`,
     ]);
+
+    const largeCandidates = getImageCandidates(
+      `https://drive.google.com/thumbnail?id=${SAMPLE_ID}&sz=w1000`,
+      800
+    );
+    expect(largeCandidates).toEqual([
+      `https://lh3.googleusercontent.com/d/${SAMPLE_ID}=w800`,
+      `https://drive.google.com/thumbnail?id=${SAMPLE_ID}&sz=w800`,
+      `https://drive.usercontent.google.com/download?id=${SAMPLE_ID}&export=view`,
+    ]);
+  });
+
+  it("expires cached error entries after TTL while keeping loaded entries cached", () => {
+    vi.useFakeTimers();
+    const okUrl = "https://example.com/ok.jpg";
+    const errUrl = "https://example.com/err.jpg";
+    setCachedImageState(okUrl, "loaded");
+    setCachedImageState(errUrl, "error");
+
+    expect(getCachedImageState(okUrl)).toBe("loaded");
+    expect(getCachedImageState(errUrl)).toBe("error");
+
+    vi.advanceTimersByTime(31_000);
+    expect(getCachedImageState(okUrl)).toBe("loaded");
+    expect(getCachedImageState(errUrl)).toBeUndefined();
   });
 
   it("rejects Drive folders, non-image Google Docs links, unsafe schemes, and malformed URLs", () => {
