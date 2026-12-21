@@ -381,6 +381,12 @@ export type Database = {
         }
         Returns: number
       }
+      claim_room_host: {
+        Args: {
+          p_room_code: string
+        }
+        Returns: Database["public"]["Tables"]["rooms"]["Row"]
+      }
       edit_sold_player: {
         Args: {
           p_new_amount: number

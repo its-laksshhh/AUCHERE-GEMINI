@@ -27,6 +27,7 @@ import {
   Plus,
   Menu,
   ChevronRight,
+  Home,
 } from "lucide-react";
 import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
@@ -52,6 +53,7 @@ import {
   type Team,
 } from "@/lib/auctionCalc";
 import type { PlayerGender } from "@/lib/csvPlayers";
+import { saveRecentHostRoom } from "@/lib/recentHostRooms";
 
 type Room = Tables<"rooms">;
 type Bid = Tables<"bids">;
@@ -130,6 +132,8 @@ export default function AdminRoom() {
   const [migrationNeeded, setMigrationNeeded] = useState(false);
   const [migrationErrorDetail, setMigrationErrorDetail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [claimingHost, setClaimingHost] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
 
   // Dialog state
   const [playerFormOpen, setPlayerFormOpen] = useState(false);
@@ -202,6 +206,12 @@ export default function AdminRoom() {
     }
     void fetchData();
   }, [authLoading, user, fetchData]);
+
+  useEffect(() => {
+    if (room && user && room.admin_id === user.id) {
+      saveRecentHostRoom(room);
+    }
+  }, [room, user]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -569,6 +579,39 @@ export default function AdminRoom() {
     toast.success("Invite link copied");
   };
 
+  const handleClaimHost = async () => {
+    if (!room?.code || claimingHost) return;
+    setClaimError(null);
+    setClaimingHost(true);
+    try {
+      await ensureActiveHostSession();
+      const { data: claimed, error } = await supabase.rpc("claim_room_host", {
+        p_room_code: room.code,
+      });
+      if (error) {
+        const msg = error.message ?? "";
+        if (error.code === "PGRST202" || msg.toLowerCase().includes("claim_room_host")) {
+          throw new Error(
+            "One-time database update needed for cross-device host rejoin: run supabase/migrations/20261221000000_open_host_rejoin.sql in your Supabase SQL Editor."
+          );
+        }
+        throw error;
+      }
+      if (claimed) {
+        setRoom(claimed);
+        saveRecentHostRoom(claimed);
+      }
+      toast.success(`Resumed host control for ${room.name}`);
+      await fetchData();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not resume host control.";
+      setClaimError(message);
+      toast.error(message);
+    } finally {
+      setClaimingHost(false);
+    }
+  };
+
   if (authLoading || loading) {
     return (
       <div className="min-h-screen stadium-gradient flex items-center justify-center">
@@ -596,14 +639,36 @@ export default function AdminRoom() {
   if (!user || room.admin_id !== user.id) {
     return (
       <div className="min-h-screen stadium-gradient flex items-center justify-center p-6">
-        <div className="scoreboard-border rounded-2xl p-6 max-w-md w-full text-center space-y-3">
-          <h1 className="font-display text-lg text-destructive tracking-wide">Host Access Only</h1>
-          <p className="text-sm text-muted-foreground">
-            Only the host who created <span className="text-foreground font-medium">{room.name}</span> can access administrative auction controls.
-          </p>
-          <Button asChild variant="secondary" className="h-11 sm:h-9">
-            <Link to={`/room/${room.id}`}>Open Participant View</Link>
-          </Button>
+        <div className="scoreboard-border rounded-2xl p-6 max-w-md w-full text-center space-y-4">
+          <div className="space-y-1.5">
+            <h1 className="font-display text-lg text-primary tracking-wide">Resume Host Control</h1>
+            <p className="text-sm text-muted-foreground">
+              This browser isn&apos;t linked as the active host for{" "}
+              <span className="text-foreground font-medium">{room.name}</span>{" "}
+              (<span className="font-mono text-foreground">{room.code}</span>).
+            </p>
+          </div>
+          {claimError && (
+            <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive text-left leading-relaxed">
+              {claimError}
+            </div>
+          )}
+          <div className="flex flex-col gap-2">
+            <Button
+              variant="neon"
+              className="h-11 w-full"
+              disabled={claimingHost}
+              onClick={() => void handleClaimHost()}
+            >
+              {claimingHost ? "Opening..." : "Open as Host"}
+            </Button>
+            <Button asChild variant="secondary" className="h-11 w-full">
+              <Link to={`/room/${room.id}`}>Open Participant View</Link>
+            </Button>
+            <Button asChild variant="ghost" className="h-10 w-full text-xs text-muted-foreground">
+              <Link to="/">Back to Home</Link>
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -629,6 +694,14 @@ export default function AdminRoom() {
       {/* Compact sticky top header (56px) */}
       <header className="sticky top-0 z-30 h-14 border-b border-border/50 px-3 sm:px-5 flex items-center justify-between gap-2 bg-background/90 backdrop-blur-md">
         <div className="flex items-center gap-2 min-w-0">
+          <Link
+            to="/"
+            className="flex items-center justify-center h-9 w-9 rounded-lg bg-muted/70 text-foreground/85 hover:bg-muted transition-colors shrink-0"
+            title="Back to Home"
+            aria-label="Back to Home"
+          >
+            <Home className="w-4 h-4" />
+          </Link>
           <h1 className="font-display text-sm sm:text-base font-bold text-neon-green tracking-wide truncate">
             {room.name}
           </h1>
