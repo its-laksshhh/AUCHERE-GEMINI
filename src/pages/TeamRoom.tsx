@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import type { Tables } from "@/integrations/supabase/types";
 import PlayerCard from "@/components/auction/PlayerCard";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
 import TeamPanel from "@/components/auction/TeamPanel";
 import BidLog from "@/components/auction/BidLog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -191,23 +192,30 @@ export default function TeamRoom() {
 
         <TabsContent value="auction" className="flex-1 overflow-y-auto p-4 space-y-5 mt-0 max-w-4xl w-full mx-auto">
           {currentPlayer ? (
-            <div className="scoreboard-border rounded-xl p-6 glow-green animate-fade-in-up space-y-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-display tracking-widest text-primary">NOW BIDDING</span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
-                  currentPlayer.gender === "girls" ? "bg-pink-500/15 text-pink-300" : "bg-accent/15 text-accent"
-                }`}>
-                  {getGenderLabel(currentPlayer.gender)}
-                </span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                  {getSlotLabel(currentPlayer, slots)}
-                </span>
+            <div className="scoreboard-border rounded-xl p-5 sm:p-6 glow-green animate-fade-in-up space-y-3">
+              <div className="flex items-start gap-4">
+                <PlayerPhoto src={currentPlayer.image_url} name={currentPlayer.name} size="xl" priority />
+                <div className="space-y-2 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-display tracking-widest text-primary">NOW BIDDING</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                      currentPlayer.gender === "girls" ? "bg-pink-500/15 text-pink-300" : "bg-accent/15 text-accent"
+                    }`}>
+                      {getGenderLabel(currentPlayer.gender)}
+                    </span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                      {getSlotLabel(currentPlayer, slots)}
+                    </span>
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-display font-bold text-foreground break-words">
+                    {currentPlayer.name}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {currentPlayer.category || "No category"} • Base Price: {formatCurrency(currentPlayer.base_price)}
+                    {getPlayerTags(currentPlayer).length > 0 ? ` • ${getPlayerTags(currentPlayer).join(" • ")}` : ""}
+                  </p>
+                </div>
               </div>
-              <h2 className="text-2xl font-display font-bold text-foreground">{currentPlayer.name}</h2>
-              <p className="text-xs text-muted-foreground">
-                {currentPlayer.category || "No category"} • Base Price: {formatCurrency(currentPlayer.base_price)}
-                {getPlayerTags(currentPlayer).length > 0 ? ` • ${getPlayerTags(currentPlayer).join(" • ")}` : ""}
-              </p>
               <p className="text-xs text-muted-foreground pt-2 border-t border-border/50">
                 Bidding is conducted live by the auction host. Updates appear here automatically.
               </p>
@@ -283,15 +291,20 @@ export default function TeamRoom() {
                       return (
                         <tr key={p.id} className="border-b border-border/30 last:border-0">
                           <td className="p-3">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-foreground">{p.name}</span>
-                              <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium ${
-                                p.gender === "girls" ? "bg-pink-500/15 text-pink-300" : "bg-accent/15 text-accent"
-                              }`}>
-                                {getGenderLabel(p.gender)}
-                              </span>
+                            <div className="flex items-center gap-2.5">
+                              <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-medium text-foreground">{p.name}</span>
+                                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium ${
+                                    p.gender === "girls" ? "bg-pink-500/15 text-pink-300" : "bg-accent/15 text-accent"
+                                  }`}>
+                                    {getGenderLabel(p.gender)}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-muted-foreground">{p.category || "—"}</div>
+                              </div>
                             </div>
-                            <div className="text-xs text-muted-foreground">{p.category || "—"}</div>
                           </td>
                           <td className="p-3 text-foreground/80">
                             {team?.logo_emoji} {team?.name}
@@ -327,7 +340,12 @@ export default function TeamRoom() {
                       const team = teams.find((t) => t.id === p.allocated_to_team_id);
                       return (
                         <tr key={p.id} className="border-b border-border/30 last:border-0">
-                          <td className="p-3 font-medium text-foreground">{p.name}</td>
+                          <td className="p-3">
+                            <div className="flex items-center gap-2.5">
+                              <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                              <span className="font-medium text-foreground">{p.name}</span>
+                            </div>
+                          </td>
                           <td className="p-3 text-foreground/80">{team?.logo_emoji} {team?.name}</td>
                           <td className="p-3 text-right">
                             <span className="text-[10px] font-display px-2 py-0.5 rounded bg-accent/15 text-accent">

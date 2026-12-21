@@ -2,7 +2,7 @@ import { useState, useMemo, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { Upload, Download, AlertTriangle, CheckCircle2, Copy, X } from "lucide-react";
+import { Upload, Download, AlertTriangle, CheckCircle2, Copy, X, ImageIcon } from "lucide-react";
 import {
   CSV_FIELD_LEGEND,
   CSV_HEADERS,
@@ -12,8 +12,10 @@ import {
   type CsvValidationSummary,
   type PlayerGender,
 } from "@/lib/csvPlayers";
+import { DRIVE_ACCESS_ERROR_HINT } from "@/lib/playerImages";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
 import type { Player } from "@/lib/auctionCalc";
-import { formatCurrency } from "@/lib/auctionCalc";
+import { formatCurrency, getGenderLabel } from "@/lib/auctionCalc";
 
 interface Props {
   roomId: string;
@@ -36,6 +38,7 @@ export default function BulkCsvUpload({ roomId, existingPlayers, onImported }: P
   const [filterMode, setFilterMode] = useState<"all" | "valid" | "duplicate" | "invalid">("all");
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [liveImageStatus, setLiveImageStatus] = useState<Record<number, "loading" | "loaded" | "error" | "missing">>({});
   const [lastResult, setLastResult] = useState<{ inserted: number; skippedInvalid: number; skippedDuplicate: number; failed: number; gender: PlayerGender } | null>(null);
 
   const existingByGender = useMemo(() => {
@@ -56,6 +59,7 @@ export default function BulkCsvUpload({ roomId, existingPlayers, onImported }: P
     setLastResult(null);
     setFileError(null);
     setFilterMode("all");
+    setLiveImageStatus({});
     try {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
@@ -157,7 +161,8 @@ export default function BulkCsvUpload({ roomId, existingPlayers, onImported }: P
         <p className="text-xs text-muted-foreground leading-relaxed">
           Upload separate CSV files for Boys and Girls players. Imported players go directly into the{" "}
           <span className="text-foreground font-medium">General</span> slot until you assign them to a specific slot.
-          Blank optional cells stay unselected (never filled with defaults).
+          Blank optional cells stay unselected (never filled with defaults). Google Drive sharing links in{" "}
+          <span className="font-mono text-foreground">image_url</span> (or Google Forms photo columns) are automatically converted to direct images.
         </p>
         <p className="text-[11px] text-muted-foreground font-mono break-all pt-1">
           Headers: {CSV_HEADERS.join(", ")}
@@ -363,71 +368,151 @@ export default function BulkCsvUpload({ roomId, existingPlayers, onImported }: P
             </button>
           </div>
 
+          {/* Photo summary banner */}
+          <div className="rounded-lg bg-muted/40 border border-border/50 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-foreground/90">
+              <ImageIcon className="w-3.5 h-3.5 text-primary shrink-0" />
+              {preview.summary.detectedImageHeader ? (
+                <>
+                  Detected photo column: <span className="font-mono text-foreground">{preview.summary.detectedImageHeader}</span>
+                </>
+              ) : (
+                <span>No photo column found — players will use the default placeholder.</span>
+              )}
+            </span>
+            <span className="text-muted-foreground tabular-nums">
+              Valid: <strong className="text-neon-green">{preview.summary.validImages}</strong>
+              {" · "}Missing: <strong className="text-foreground/80">{preview.summary.missingImages}</strong>
+              {" · "}Invalid:{" "}
+              <strong className={preview.summary.invalidImages > 0 ? "text-destructive" : "text-foreground/80"}>
+                {preview.summary.invalidImages}
+              </strong>
+              {Object.values(liveImageStatus).filter((s) => s === "error").length > 0 && (
+                <>
+                  {" · "}Unreachable:{" "}
+                  <strong className="text-destructive">
+                    {Object.values(liveImageStatus).filter((s) => s === "error").length}
+                  </strong>
+                </>
+              )}
+            </span>
+          </div>
+
+          {preview.summary.rows.some((r) => r.imageSourceType === "drive") && (
+            <p className="text-[11px] text-muted-foreground">
+              Google Drive links load only when sharing is set to <strong className="text-foreground">Anyone with the link → Viewer</strong>. Restricted or deleted files show as Invalid below and fall back to the default placeholder.
+            </p>
+          )}
+
           {/* Table */}
-          <div className="overflow-x-auto border border-border/50 rounded-lg max-h-[360px] overflow-y-auto">
+          <div className="overflow-x-auto border border-border/50 rounded-lg max-h-[380px] overflow-y-auto">
             <table className="w-full text-xs">
-              <thead className="sticky top-0 bg-card border-b border-border/60">
+              <thead className="sticky top-0 z-10 bg-card border-b border-border/60">
                 <tr className="text-muted-foreground">
                   <th className="text-left p-2 font-display text-[10px]">Row</th>
+                  <th className="text-left p-2 font-display text-[10px]">Photo</th>
                   <th className="text-left p-2 font-display text-[10px]">Status</th>
                   <th className="text-left p-2 font-display text-[10px]">Name</th>
+                  <th className="text-left p-2 font-display text-[10px]">Group</th>
                   <th className="text-left p-2 font-display text-[10px]">Base</th>
-                  <th className="text-left p-2 font-display text-[10px]">Category</th>
-                  <th className="text-left p-2 font-display text-[10px]">Batting</th>
-                  <th className="text-left p-2 font-display text-[10px]">Role</th>
-                  <th className="text-left p-2 font-display text-[10px]">Bowling</th>
-                  <th className="text-left p-2 font-display text-[10px]">WK</th>
+                  <th className="text-left p-2 font-display text-[10px]">Image Status</th>
                   <th className="text-left p-2 font-display text-[10px]">Notes</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredRows.map((row) => (
-                  <tr
-                    key={row.rowNumber}
-                    className={`border-b border-border/30 last:border-0 ${
-                      row.status === "invalid"
-                        ? "bg-destructive/10"
-                        : row.status === "duplicate"
-                          ? "bg-secondary/10"
-                          : ""
-                    }`}
-                  >
-                    <td className="p-2 tabular-nums text-muted-foreground">{row.rowNumber}</td>
-                    <td className="p-2">
-                      {row.status === "valid" && (
-                        <span className="inline-flex items-center gap-1 text-neon-green font-medium">
-                          <CheckCircle2 className="w-3 h-3" /> Valid
-                        </span>
-                      )}
-                      {row.status === "duplicate" && (
-                        <span className="inline-flex items-center gap-1 text-secondary font-medium">
-                          <Copy className="w-3 h-3" /> Duplicate
-                        </span>
-                      )}
-                      {row.status === "invalid" && (
-                        <span className="inline-flex items-center gap-1 text-destructive font-medium">
-                          <AlertTriangle className="w-3 h-3" /> Invalid
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-2 font-medium text-foreground">{row.raw.name || <span className="text-destructive italic">Missing</span>}</td>
-                    <td className="p-2 tabular-nums">{row.data ? formatCurrency(row.data.base_price) : (row.raw.base_price || <span className="text-destructive italic">Missing</span>)}</td>
-                    <td className="p-2 text-muted-foreground">{row.data?.category ?? <span className="italic opacity-60">Unselected</span>}</td>
-                    <td className="p-2 text-muted-foreground">{row.data?.batting_hand ?? <span className="italic opacity-60">Unselected</span>}</td>
-                    <td className="p-2 text-muted-foreground">{row.data?.player_role ?? <span className="italic opacity-60">Unselected</span>}</td>
-                    <td className="p-2 text-muted-foreground">
-                      {row.data?.bowling_type || row.data?.bowling_arm
-                        ? [row.data?.bowling_arm, row.data?.bowling_type].filter(Boolean).join(" ")
-                        : <span className="italic opacity-60">Unselected</span>}
-                    </td>
-                    <td className="p-2 text-muted-foreground">
-                      {row.data?.is_wicketkeeper === true ? "Yes" : row.data?.is_wicketkeeper === false ? "No" : <span className="italic opacity-60">Unselected</span>}
-                    </td>
-                    <td className="p-2 text-destructive/90 max-w-[240px]">
-                      {[...row.errors, ...row.warnings].join("; ")}
-                    </td>
-                  </tr>
-                ))}
+                {filteredRows.map((row) => {
+                  const live = liveImageStatus[row.rowNumber];
+                  const imageState =
+                    row.imageStatus === "invalid"
+                      ? "invalid"
+                      : row.imageStatus === "missing"
+                        ? "missing"
+                        : live === "error"
+                          ? "unreachable"
+                          : live === "loaded"
+                            ? "loaded"
+                            : "checking";
+
+                  return (
+                    <tr
+                      key={row.rowNumber}
+                      className={`border-b border-border/30 last:border-0 ${
+                        row.status === "invalid"
+                          ? "bg-destructive/10"
+                          : row.status === "duplicate"
+                            ? "bg-secondary/10"
+                            : ""
+                      }`}
+                    >
+                      <td className="p-2 tabular-nums text-muted-foreground">{row.rowNumber}</td>
+                      <td className="p-2">
+                        <PlayerPhoto
+                          src={row.data?.image_url ?? (row.imageStatus === "valid" ? row.raw.image_url : null)}
+                          name={row.raw.name || "?"}
+                          size="xs"
+                          onStatusChange={(st) => {
+                            setLiveImageStatus((prev) =>
+                              prev[row.rowNumber] === st ? prev : { ...prev, [row.rowNumber]: st }
+                            );
+                          }}
+                        />
+                      </td>
+                      <td className="p-2 whitespace-nowrap">
+                        {row.status === "valid" && (
+                          <span className="inline-flex items-center gap-1 text-neon-green font-medium">
+                            <CheckCircle2 className="w-3 h-3" /> Valid
+                          </span>
+                        )}
+                        {row.status === "duplicate" && (
+                          <span className="inline-flex items-center gap-1 text-secondary font-medium">
+                            <Copy className="w-3 h-3" /> Duplicate
+                          </span>
+                        )}
+                        {row.status === "invalid" && (
+                          <span className="inline-flex items-center gap-1 text-destructive font-medium">
+                            <AlertTriangle className="w-3 h-3" /> Invalid
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-2 font-medium text-foreground whitespace-nowrap">
+                        {row.raw.name || <span className="text-destructive italic">Missing</span>}
+                      </td>
+                      <td className="p-2 text-muted-foreground whitespace-nowrap">
+                        {getGenderLabel(preview.gender)}
+                      </td>
+                      <td className="p-2 tabular-nums whitespace-nowrap">
+                        {row.data ? formatCurrency(row.data.base_price) : (row.raw.base_price || <span className="text-destructive italic">Missing</span>)}
+                      </td>
+                      <td className="p-2 whitespace-nowrap">
+                        {imageState === "missing" && (
+                          <span className="text-muted-foreground italic">Missing</span>
+                        )}
+                        {imageState === "checking" && (
+                          <span className="text-muted-foreground">
+                            {row.imageSourceType === "drive" ? "Drive (checking…)" : "Checking…"}
+                          </span>
+                        )}
+                        {imageState === "loaded" && (
+                          <span className="text-neon-green font-medium">
+                            Valid{row.imageSourceType === "drive" ? " (Drive)" : ""}
+                          </span>
+                        )}
+                        {(imageState === "invalid" || imageState === "unreachable") && (
+                          <span className="text-destructive font-medium">Invalid</span>
+                        )}
+                      </td>
+                      <td className="p-2 text-destructive/90 max-w-[260px]">
+                        {[
+                          ...row.errors,
+                          ...row.warnings,
+                          imageState === "unreachable" ? DRIVE_ACCESS_ERROR_HINT : "",
+                        ]
+                          .filter(Boolean)
+                          .join("; ")}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

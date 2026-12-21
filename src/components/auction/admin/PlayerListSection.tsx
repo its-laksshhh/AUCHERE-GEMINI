@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Plus, Search, Pencil, Trash2, Play, UserX, RotateCcw } from "lucide-react";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
 import {
   formatCurrency,
   getGenderLabel,
@@ -181,22 +182,25 @@ export default function PlayerListSection({
             return (
               <div key={p.id} className="scoreboard-border rounded-xl p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    <h3 className="font-semibold text-[15px] text-foreground leading-snug">{p.name}</h3>
-                    <p className="text-xs text-muted-foreground">
-                      <span>{getGenderLabel(p.gender)}</span>
-                      {p.category && (
-                        <>
-                          <span aria-hidden="true"> · </span>
-                          <span>{p.category}</span>
-                        </>
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <PlayerPhoto src={p.image_url} name={p.name} size="sm" />
+                    <div className="min-w-0 space-y-1">
+                      <h3 className="font-semibold text-[15px] text-foreground leading-snug truncate">{p.name}</h3>
+                      <p className="text-xs text-muted-foreground">
+                        <span>{getGenderLabel(p.gender)}</span>
+                        {p.category && (
+                          <>
+                            <span aria-hidden="true"> · </span>
+                            <span>{p.category}</span>
+                          </>
+                        )}
+                        <span aria-hidden="true"> · </span>
+                        <span className="tabular-nums text-foreground/80">{formatCurrency(p.base_price)}</span>
+                      </p>
+                      {tags.length > 0 && (
+                        <p className="text-[11px] text-muted-foreground/80">{tags.join(" · ")}</p>
                       )}
-                      <span aria-hidden="true"> · </span>
-                      <span className="tabular-nums text-foreground/80">{formatCurrency(p.base_price)}</span>
-                    </p>
-                    {tags.length > 0 && (
-                      <p className="text-[11px] text-muted-foreground/80">{tags.join(" · ")}</p>
-                    )}
+                    </div>
                   </div>
                   <div className="text-right shrink-0">
                     <p className={`text-xs font-medium whitespace-nowrap ${status.tone}`}>{status.label}</p>
@@ -316,11 +320,16 @@ export default function PlayerListSection({
                   return (
                     <tr key={p.id} className="border-b border-border/30 last:border-0 hover:bg-muted/20">
                       <td className="p-3">
-                        <p className="font-medium text-foreground text-[13px]">{p.name}</p>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                          {getGenderLabel(p.gender)}
-                          {tags.length > 0 ? ` · ${tags.join(" · ")}` : ""}
-                        </p>
+                        <div className="flex items-center gap-2.5">
+                          <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                          <div className="min-w-0">
+                            <p className="font-medium text-foreground text-[13px] truncate">{p.name}</p>
+                            <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                              {getGenderLabel(p.gender)}
+                              {tags.length > 0 ? ` · ${tags.join(" · ")}` : ""}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="p-3 text-muted-foreground whitespace-nowrap">
                         {p.category || "—"}

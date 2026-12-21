@@ -1,6 +1,7 @@
 import type { Tables } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
 import { Play, RotateCcw, Pencil, UserX } from "lucide-react";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
 import { formatCurrency, getGenderLabel, getPlayerTags, isMarkedUnsold } from "@/lib/auctionCalc";
 
 type Player = Tables<"players">;
@@ -57,16 +58,19 @@ export default function PlayerCard({
   return (
     <div className={`scoreboard-border rounded-xl p-4 transition-colors ${statusBorders[player.status] || ""}`}>
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h4 className="font-semibold text-[15px] text-foreground truncate">{player.name}</h4>
-          <p className="text-xs text-muted-foreground mt-0.5 truncate">
-            {getGenderLabel(player.gender)}
-            {player.category ? ` · ${player.category}` : ""}
-            {slotName ? ` · ${slotName}` : ""}
-          </p>
-          {tags.length > 0 && (
-            <p className="text-[11px] text-muted-foreground/80 mt-1 truncate">{tags.join(" · ")}</p>
-          )}
+        <div className="flex items-start gap-3 min-w-0">
+          <PlayerPhoto src={player.image_url} name={player.name} size="md" />
+          <div className="min-w-0">
+            <h4 className="font-semibold text-[15px] text-foreground truncate">{player.name}</h4>
+            <p className="text-xs text-muted-foreground mt-0.5 truncate">
+              {getGenderLabel(player.gender)}
+              {player.category ? ` · ${player.category}` : ""}
+              {slotName ? ` · ${slotName}` : ""}
+            </p>
+            {tags.length > 0 && (
+              <p className="text-[11px] text-muted-foreground/80 mt-1 truncate">{tags.join(" · ")}</p>
+            )}
+          </div>
         </div>
         <div className="text-right shrink-0">
           {player.status === "sold" ? (

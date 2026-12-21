@@ -1,4 +1,9 @@
 import type { TablesInsert } from "@/integrations/supabase/types";
+import {
+  parsePlayerImageUrl,
+  type ImageSourceType,
+  type ImageValidationStatus,
+} from "@/lib/playerImages";
 
 export type PlayerGender = "boys" | "girls";
 
@@ -88,9 +93,9 @@ export const CSV_FIELD_LEGEND: CsvFieldLegendItem[] = [
   {
     column: "image_url",
     required: false,
-    allowedValues: "Valid http:// or https:// image URL (blank = unselected)",
-    aliases: "—",
-    example: "https://example.com/player.jpg",
+    allowedValues: "Direct http(s) image URL or Google Drive sharing link (Anyone with the link → Viewer). Blank = placeholder",
+    aliases: "photo_url, photo, player_photo, image, picture, photo_link, drive_link (or Google Forms upload column)",
+    example: "https://drive.google.com/file/d/FILE_ID/view",
   },
 ];
 
@@ -109,6 +114,10 @@ export interface ParsedCsvRow {
   isDuplicateInFile: boolean;
   isDuplicateInDb: boolean;
   status: "valid" | "duplicate" | "invalid";
+  imageStatus: ImageValidationStatus;
+  imageSourceType: ImageSourceType;
+  imageError: string | null;
+  driveFileId: string | null;
 }
 
 export interface CsvValidationSummary {
@@ -116,6 +125,10 @@ export interface CsvValidationSummary {
   valid: number;
   duplicates: number;
   invalid: number;
+  validImages: number;
+  invalidImages: number;
+  missingImages: number;
+  detectedImageHeader: string | null;
   missingHeaders: string[];
   rows: ParsedCsvRow[];
 }
@@ -283,20 +296,42 @@ function parseOptionalBoolean(raw: string, errors: string[]): boolean | null {
   return null;
 }
 
-function parseOptionalUrl(raw: string, errors: string[]): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      errors.push(`Invalid image_url scheme "${parsed.protocol}" (use http/https)`);
-      return null;
-    }
-    return trimmed;
-  } catch {
-    errors.push(`Invalid image_url "${trimmed}"`);
-    return null;
-  }
+const IMAGE_HEADER_ALIASES = new Set([
+  "image_url",
+  "photo_url",
+  "player_photo",
+  "player_photo_url",
+  "photo",
+  "image",
+  "picture",
+  "picture_url",
+  "avatar",
+  "avatar_url",
+  "photo_link",
+  "image_link",
+  "drive_link",
+  "upload_photo",
+  "upload_your_photo",
+  "player_image",
+  "player_image_url",
+]);
+
+function detectImageHeaderIndex(headers: string[]): { index: number | undefined; headerName: string | null } {
+  const normalized = headers.map((h) => ({ raw: h.trim(), norm: normalizeHeader(h) }));
+  // 1) Prefer exact template column name
+  const exactIdx = normalized.findIndex((h) => h.norm === "image_url");
+  if (exactIdx !== -1) return { index: exactIdx, headerName: normalized[exactIdx].raw };
+  // 2) Known aliases
+  const aliasIdx = normalized.findIndex((h) => IMAGE_HEADER_ALIASES.has(h.norm));
+  if (aliasIdx !== -1) return { index: aliasIdx, headerName: normalized[aliasIdx].raw };
+  // 3) Fuzzy match for Google Forms export headers (e.g. "Upload your passport photo (File responses)")
+  const fuzzyIdx = normalized.findIndex(
+    (h) =>
+      /(photo|picture|avatar|image)/.test(h.norm) &&
+      !/(base|price|name|role|category|bowling|batting)/.test(h.norm)
+  );
+  if (fuzzyIdx !== -1) return { index: fuzzyIdx, headerName: normalized[fuzzyIdx].raw };
+  return { index: undefined, headerName: null };
 }
 
 export function validatePlayersCsv(
@@ -308,11 +343,24 @@ export function validatePlayersCsv(
   // Ignore comment/legend lines starting with "#"
   const matrix = rawMatrix.filter((r) => !(r[0] ?? "").trim().startsWith("#"));
   if (matrix.length === 0) {
-    return { total: 0, valid: 0, duplicates: 0, invalid: 0, missingHeaders: ["name", "base_price"], rows: [] };
+    return {
+      total: 0,
+      valid: 0,
+      duplicates: 0,
+      invalid: 0,
+      validImages: 0,
+      invalidImages: 0,
+      missingImages: 0,
+      detectedImageHeader: null,
+      missingHeaders: ["name", "base_price"],
+      rows: [],
+    };
   }
 
   const headerIndex = new Map<string, number>();
   matrix[0].forEach((h, idx) => headerIndex.set(normalizeHeader(h), idx));
+
+  const detectedImage = detectImageHeaderIndex(matrix[0]);
 
   const missingHeaders = CSV_HEADERS.filter(
     (h) => (h === "name" || h === "base_price") && !headerIndex.has(h)
@@ -325,7 +373,7 @@ export function validatePlayersCsv(
     const cells = matrix[i];
     const raw = {} as Record<CsvColumn, string>;
     for (const col of CSV_HEADERS) {
-      const idx = headerIndex.get(col);
+      const idx = col === "image_url" ? detectedImage.index : headerIndex.get(col);
       raw[col] = idx !== undefined ? (cells[idx] ?? "").trim() : "";
     }
 
@@ -392,7 +440,12 @@ export function validatePlayersCsv(
     });
 
     const isWicketkeeper = parseOptionalBoolean(raw.is_wicketkeeper, errors);
-    const imageUrl = parseOptionalUrl(raw.image_url, errors);
+    const parsedImage = parsePlayerImageUrl(raw.image_url);
+    if (parsedImage.status === "invalid" && parsedImage.error) {
+      // Keep the row importable with a default placeholder, but clearly report the bad photo link
+      warnings.push(`Photo: ${parsedImage.error}`);
+    }
+    const imageUrl = parsedImage.url;
 
     const key = raw.name.toLowerCase();
     const isDuplicateInFile = Boolean(key && seenInFile.has(key));
@@ -434,6 +487,10 @@ export function validatePlayersCsv(
       isDuplicateInFile,
       isDuplicateInDb,
       status,
+      imageStatus: parsedImage.status,
+      imageSourceType: parsedImage.sourceType,
+      imageError: parsedImage.error,
+      driveFileId: parsedImage.driveFileId,
     });
   }
 
@@ -442,6 +499,10 @@ export function validatePlayersCsv(
     valid: rows.filter((r) => r.status === "valid").length,
     duplicates: rows.filter((r) => r.status === "duplicate").length,
     invalid: rows.filter((r) => r.status === "invalid").length,
+    validImages: rows.filter((r) => r.imageStatus === "valid").length,
+    invalidImages: rows.filter((r) => r.imageStatus === "invalid").length,
+    missingImages: rows.filter((r) => r.imageStatus === "missing").length,
+    detectedImageHeader: detectedImage.headerName,
     missingHeaders,
     rows,
   };

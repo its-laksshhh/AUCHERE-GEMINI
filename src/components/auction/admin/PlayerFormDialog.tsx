@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Dialog,
   DialogContent,
@@ -10,7 +10,22 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ChevronDown, ChevronUp, AlertCircle } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  AlertCircle,
+  Link2,
+  Upload,
+  CheckCircle2,
+  Loader2,
+  X,
+} from "lucide-react";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
+import {
+  parsePlayerImageUrl,
+  probeImageAccessibility,
+} from "@/lib/playerImages";
+import { uploadPlayerPhoto } from "@/lib/playerPhotosStorage";
 import type { Player, Slot } from "@/lib/auctionCalc";
 import type { PlayerGender } from "@/lib/csvPlayers";
 
@@ -32,11 +47,12 @@ export interface PlayerFormValues {
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  roomId: string;
   player?: Player | null;
   defaultGender?: PlayerGender;
   defaultSlotId?: string | null;
   slots: Slot[];
-  /** Should throw an Error (or return an error message string) if saving fails so the dialog stays open. */
+  /** Should throw an Error if saving fails so the dialog stays open. */
   onSubmit: (values: PlayerFormValues, editingPlayerId?: string) => Promise<void>;
 }
 
@@ -78,12 +94,14 @@ function normalizeExistingCategory(player: Player): string {
 export default function PlayerFormDialog({
   open,
   onOpenChange,
+  roomId,
   player,
   defaultGender = "boys",
   defaultSlotId = null,
   slots,
   onSubmit,
 }: Props) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [gender, setGender] = useState<PlayerGender>(defaultGender);
   const [basePrice, setBasePrice] = useState("200");
@@ -92,10 +110,29 @@ export default function PlayerFormDialog({
   const [battingHand, setBattingHand] = useState("");
   const [bowlingType, setBowlingType] = useState("");
   const [bowlingArm, setBowlingArm] = useState("");
-  const [imageUrl, setImageUrl] = useState("");
+
+  // Player Photo (two independent methods: Drive/URL link OR device upload to Supabase Storage)
+  const [photoMode, setPhotoMode] = useState<"link" | "upload">("link");
+  const [imageInput, setImageInput] = useState("");
+  const [uploadedPhotoUrl, setUploadedPhotoUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoCheckState, setPhotoCheckState] = useState<"idle" | "checking" | "ok" | "error">("idle");
+  const [photoCheckMessage, setPhotoCheckMessage] = useState<string | null>(null);
+
   const [showMore, setShowMore] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const resetPhotoState = (existingUrl?: string | null) => {
+    const clean = (existingUrl ?? "").trim();
+    const isStorage = clean.includes("/storage/v1/object/");
+    setPhotoMode(isStorage ? "upload" : "link");
+    setImageInput(isStorage ? "" : clean);
+    setUploadedPhotoUrl(isStorage ? clean : null);
+    setUploadingPhoto(false);
+    setPhotoCheckState("idle");
+    setPhotoCheckMessage(null);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -109,8 +146,8 @@ export default function PlayerFormDialog({
       setBattingHand(player.batting_hand ?? "");
       setBowlingType(player.bowling_type ?? "");
       setBowlingArm(player.bowling_arm ?? "");
-      setImageUrl(player.image_url ?? "");
-      setShowMore(Boolean(player.batting_hand || player.bowling_type || player.bowling_arm || player.image_url));
+      resetPhotoState(player.image_url);
+      setShowMore(Boolean(player.batting_hand || player.bowling_type || player.bowling_arm));
     } else {
       setName("");
       setGender(defaultGender);
@@ -120,10 +157,88 @@ export default function PlayerFormDialog({
       setBattingHand("");
       setBowlingType("");
       setBowlingArm("");
-      setImageUrl("");
+      resetPhotoState(null);
       setShowMore(false);
     }
   }, [open, player, defaultGender, defaultSlotId]);
+
+  // Live debounced validation & accessibility check for pasted Google Drive / image links
+  useEffect(() => {
+    if (!open || photoMode !== "link") return;
+    const raw = imageInput.trim();
+    if (!raw) {
+      setPhotoCheckState("idle");
+      setPhotoCheckMessage(null);
+      return;
+    }
+
+    const parsed = parsePlayerImageUrl(raw);
+    if (parsed.status === "invalid") {
+      setPhotoCheckState("error");
+      setPhotoCheckMessage(parsed.error);
+      return;
+    }
+
+    let cancelled = false;
+    setPhotoCheckState("checking");
+    setPhotoCheckMessage(
+      parsed.sourceType === "drive"
+        ? `Google Drive ID detected (${parsed.driveFileId}). Checking access…`
+        : "Checking photo link…"
+    );
+
+    const timer = window.setTimeout(async () => {
+      const result = await probeImageAccessibility(parsed.url, 400, 8000);
+      if (cancelled) return;
+      if (result.ok) {
+        setPhotoCheckState("ok");
+        setPhotoCheckMessage(
+          parsed.sourceType === "drive"
+            ? "Google Drive photo loaded and ready."
+            : "Photo loaded and ready."
+        );
+      } else {
+        setPhotoCheckState("error");
+        setPhotoCheckMessage(result.error);
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, photoMode, imageInput]);
+
+  const activePhotoUrl =
+    photoMode === "upload"
+      ? uploadedPhotoUrl
+      : parsePlayerImageUrl(imageInput).url;
+
+  const handleFileUpload = async (file: File | null) => {
+    if (!file) return;
+    setPhotoCheckMessage(null);
+    setPhotoCheckState("idle");
+    setUploadingPhoto(true);
+    try {
+      const url = await uploadPlayerPhoto(roomId, file);
+      setUploadedPhotoUrl(url);
+      setPhotoCheckState("ok");
+      setPhotoCheckMessage("Photo uploaded to Supabase Storage.");
+    } catch (err: unknown) {
+      setPhotoCheckState("error");
+      setPhotoCheckMessage(err instanceof Error ? err.message : "Could not upload photo.");
+    } finally {
+      setUploadingPhoto(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const clearPhoto = () => {
+    setImageInput("");
+    setUploadedPhotoUrl(null);
+    setPhotoCheckState("idle");
+    setPhotoCheckMessage(null);
+  };
 
   const submitWithMode = async (addAnother: boolean) => {
     setFormError(null);
@@ -144,10 +259,21 @@ export default function PlayerFormDialog({
       return;
     }
 
-    const trimmedUrl = imageUrl.trim();
-    if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
-      setFormError("Photo URL must start with http:// or https://");
+    if (uploadingPhoto) {
+      setFormError("Please wait for the photo upload to finish.");
       return;
+    }
+
+    let finalImageUrl: string | null = null;
+    if (photoMode === "upload") {
+      finalImageUrl = uploadedPhotoUrl || null;
+    } else if (imageInput.trim()) {
+      const parsed = parsePlayerImageUrl(imageInput);
+      if (parsed.status === "invalid") {
+        setFormError(parsed.error || "Invalid photo URL.");
+        return;
+      }
+      finalImageUrl = parsed.url;
     }
 
     const chosenSlot = slotId ? slots.find((s) => s.id === slotId) : undefined;
@@ -173,7 +299,7 @@ export default function PlayerFormDialog({
               : player && !role
                 ? player.is_wicketkeeper
                 : roleMapped.is_wicketkeeper,
-          image_url: trimmedUrl || null,
+          image_url: finalImageUrl,
         },
         player?.id
       );
@@ -184,7 +310,7 @@ export default function PlayerFormDialog({
         setBattingHand("");
         setBowlingType("");
         setBowlingArm("");
-        setImageUrl("");
+        resetPhotoState(null);
         setShowMore(false);
         setFormError(null);
       } else {
@@ -204,11 +330,13 @@ export default function PlayerFormDialog({
     void submitWithMode(false);
   };
 
+  const isBusy = saving || uploadingPhoto;
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!saving) onOpenChange(next);
+        if (!isBusy) onOpenChange(next);
       }}
     >
       <DialogContent className="bg-card border-border w-[calc(100%-1.5rem)] max-w-md rounded-2xl p-5 sm:p-6 max-h-[90dvh] overflow-y-auto">
@@ -217,7 +345,7 @@ export default function PlayerFormDialog({
             {player ? "Edit Player" : "Add Player"}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Enter only the basics. Optional details stay blank unless you choose them.
+            Enter the essentials below. Optional fields stay blank unless you choose them.
           </DialogDescription>
         </DialogHeader>
 
@@ -332,7 +460,130 @@ export default function PlayerFormDialog({
             </div>
           </div>
 
-          {/* Progressive disclosure for optional details */}
+          {/* Player Photo: Google Drive link OR direct device upload */}
+          <div className="space-y-2.5 border-t border-border/60 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-xs font-medium text-foreground/90">
+                Player Photo <span className="text-muted-foreground font-normal">(optional)</span>
+              </Label>
+              {(imageInput || uploadedPhotoUrl) && (
+                <button
+                  type="button"
+                  onClick={clearPhoto}
+                  className="text-[11px] text-muted-foreground hover:text-destructive inline-flex items-center gap-0.5"
+                >
+                  <X className="w-3 h-3" /> Remove
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-muted border border-border h-10">
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoMode("link");
+                  setPhotoCheckState("idle");
+                  setPhotoCheckMessage(null);
+                }}
+                className={`rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  photoMode === "link"
+                    ? "bg-card text-foreground shadow-sm border border-primary/30"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" /> Drive / URL
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoMode("upload");
+                  setPhotoCheckState("idle");
+                  setPhotoCheckMessage(null);
+                }}
+                className={`rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  photoMode === "upload"
+                    ? "bg-card text-foreground shadow-sm border border-primary/30"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" /> Upload Image
+              </button>
+            </div>
+
+            <div className="flex items-start gap-3">
+              <PlayerPhoto src={activePhotoUrl} name={name || "?"} size="lg" priority />
+
+              <div className="flex-1 min-w-0 space-y-2">
+                {photoMode === "link" ? (
+                  <>
+                    <Input
+                      id="player-img"
+                      value={imageInput}
+                      onChange={(e) => {
+                        setImageInput(e.target.value);
+                        if (formError) setFormError(null);
+                      }}
+                      placeholder="Paste Google Drive link or image URL"
+                      className="bg-muted border-border h-10 text-xs"
+                    />
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      Drive links must be set to <strong className="text-foreground/85">Anyone with the link → Viewer</strong>.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full h-10 text-xs"
+                      disabled={uploadingPhoto}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {uploadingPhoto ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Uploading…
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="w-3.5 h-3.5 mr-1.5" />
+                          {uploadedPhotoUrl ? "Replace Photo" : "Choose Image"}
+                        </>
+                      )}
+                    </Button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => void handleFileUpload(e.target.files?.[0] ?? null)}
+                    />
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      JPG, PNG, WebP, or GIF (max 5 MB). Saved in Supabase Storage.
+                    </p>
+                  </>
+                )}
+
+                {photoCheckState !== "idle" && photoCheckMessage && (
+                  <p
+                    className={`text-[11px] leading-snug flex items-start gap-1.5 ${
+                      photoCheckState === "ok"
+                        ? "text-neon-green"
+                        : photoCheckState === "error"
+                          ? "text-destructive"
+                          : "text-muted-foreground"
+                    }`}
+                  >
+                    {photoCheckState === "checking" && <Loader2 className="w-3 h-3 shrink-0 mt-0.5 animate-spin" />}
+                    {photoCheckState === "ok" && <CheckCircle2 className="w-3 h-3 shrink-0 mt-0.5" />}
+                    {photoCheckState === "error" && <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />}
+                    <span>{photoCheckMessage}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Progressive disclosure for optional cricket details */}
           <div className="border-t border-border/60 pt-3">
             <button
               type="button"
@@ -344,69 +595,54 @@ export default function PlayerFormDialog({
             </button>
 
             {showMore && (
-              <div className="space-y-3 pt-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="player-bat" className="text-xs text-muted-foreground">
-                      Batting Hand
-                    </Label>
-                    <select
-                      id="player-bat"
-                      value={battingHand}
-                      onChange={(e) => setBattingHand(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-md bg-muted border border-border text-sm text-foreground"
-                    >
-                      <option value="">Not specified</option>
-                      <option value="Right">Right</option>
-                      <option value="Left">Left</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <Label htmlFor="player-bowl" className="text-xs text-muted-foreground">
-                      Bowling Type
-                    </Label>
-                    <select
-                      id="player-bowl"
-                      value={bowlingType}
-                      onChange={(e) => setBowlingType(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-md bg-muted border border-border text-sm text-foreground"
-                    >
-                      <option value="">Not specified</option>
-                      <option value="Fast">Fast</option>
-                      <option value="Medium">Medium</option>
-                      <option value="Spin">Spin</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <Label htmlFor="player-arm" className="text-xs text-muted-foreground">
-                      Bowling Arm
-                    </Label>
-                    <select
-                      id="player-arm"
-                      value={bowlingArm}
-                      onChange={(e) => setBowlingArm(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-md bg-muted border border-border text-sm text-foreground"
-                    >
-                      <option value="">Not specified</option>
-                      <option value="Right">Right</option>
-                      <option value="Left">Left</option>
-                    </select>
-                  </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3">
+                <div className="space-y-1">
+                  <Label htmlFor="player-bat" className="text-xs text-muted-foreground">
+                    Batting Hand
+                  </Label>
+                  <select
+                    id="player-bat"
+                    value={battingHand}
+                    onChange={(e) => setBattingHand(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-md bg-muted border border-border text-sm text-foreground"
+                  >
+                    <option value="">Not specified</option>
+                    <option value="Right">Right</option>
+                    <option value="Left">Left</option>
+                  </select>
                 </div>
 
                 <div className="space-y-1">
-                  <Label htmlFor="player-img" className="text-xs text-muted-foreground">
-                    Photo URL
+                  <Label htmlFor="player-bowl" className="text-xs text-muted-foreground">
+                    Bowling Type
                   </Label>
-                  <Input
-                    id="player-img"
-                    value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
-                    placeholder="https://example.com/photo.jpg"
-                    className="bg-muted border-border h-10 text-sm"
-                  />
+                  <select
+                    id="player-bowl"
+                    value={bowlingType}
+                    onChange={(e) => setBowlingType(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-md bg-muted border border-border text-sm text-foreground"
+                  >
+                    <option value="">Not specified</option>
+                    <option value="Fast">Fast</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Spin">Spin</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="player-arm" className="text-xs text-muted-foreground">
+                    Bowling Arm
+                  </Label>
+                  <select
+                    id="player-arm"
+                    value={bowlingArm}
+                    onChange={(e) => setBowlingArm(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-md bg-muted border border-border text-sm text-foreground"
+                  >
+                    <option value="">Not specified</option>
+                    <option value="Right">Right</option>
+                    <option value="Left">Left</option>
+                  </select>
                 </div>
               </div>
             )}
@@ -418,7 +654,7 @@ export default function PlayerFormDialog({
               variant="ghost"
               className="h-11 sm:h-9 w-full sm:w-auto"
               onClick={() => onOpenChange(false)}
-              disabled={saving}
+              disabled={isBusy}
             >
               Cancel
             </Button>
@@ -428,7 +664,7 @@ export default function PlayerFormDialog({
                 variant="outline"
                 className="h-11 sm:h-9 w-full sm:w-auto whitespace-nowrap"
                 onClick={() => void submitWithMode(true)}
-                disabled={saving}
+                disabled={isBusy}
               >
                 Save & Add Another
               </Button>
@@ -437,7 +673,7 @@ export default function PlayerFormDialog({
               type="submit"
               variant="neon"
               className="h-11 sm:h-9 w-full sm:w-auto whitespace-nowrap"
-              disabled={saving}
+              disabled={isBusy}
             >
               {saving ? "Saving..." : player ? "Save Changes" : "Add Player"}
             </Button>

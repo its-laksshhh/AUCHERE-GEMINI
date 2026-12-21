@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Pencil, Undo2 } from "lucide-react";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
 import { computeTeamStats, formatCurrency, getGenderLabel, type Player, type Team } from "@/lib/auctionCalc";
 
 interface Props {
@@ -76,9 +77,12 @@ export default function TeamPanel({
                 key={p.id}
                 className="flex items-center justify-between gap-2 text-xs py-2 px-2.5 rounded-lg bg-muted/40"
               >
-                <div className="min-w-0">
-                  <p className="text-foreground/95 font-medium truncate text-[13px]">{p.name}</p>
-                  <p className="text-[11px] text-muted-foreground">{getGenderLabel(p.gender)}</p>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                  <div className="min-w-0">
+                    <p className="text-foreground/95 font-medium truncate text-[13px]">{p.name}</p>
+                    <p className="text-[11px] text-muted-foreground">{getGenderLabel(p.gender)}</p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="font-display font-semibold text-secondary tabular-nums">
@@ -114,9 +118,12 @@ export default function TeamPanel({
                 key={p.id}
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs py-2 px-2.5 rounded-lg bg-accent/10 border border-accent/20"
               >
-                <div className="min-w-0">
-                  <p className="text-foreground/95 font-medium truncate text-[13px]">{p.name}</p>
-                  <p className="text-[11px] text-accent">Allocated · {getGenderLabel(p.gender)}</p>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                  <div className="min-w-0">
+                    <p className="text-foreground/95 font-medium truncate text-[13px]">{p.name}</p>
+                    <p className="text-[11px] text-accent">Allocated · {getGenderLabel(p.gender)}</p>
+                  </div>
                 </div>
                 {isAdmin && (
                   <div className="flex items-center gap-2 shrink-0">

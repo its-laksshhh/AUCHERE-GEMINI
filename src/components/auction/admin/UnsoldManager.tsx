@@ -12,6 +12,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Shuffle, RotateCcw, Undo2 } from "lucide-react";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
 import {
   buildRandomAllocation,
   formatCurrency,
@@ -160,12 +161,15 @@ export default function UnsoldManager({
               {unsoldPlayers.map((p) => (
                 <div key={p.id} className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-medium text-sm text-foreground">{p.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {getGenderLabel(p.gender)} · {getSlotLabel(p, slots)} ·{" "}
-                        <span className="tabular-nums">{formatCurrency(p.base_price)}</span>
-                      </p>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm text-foreground truncate">{p.name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {getGenderLabel(p.gender)} · {getSlotLabel(p, slots)} ·{" "}
+                          <span className="tabular-nums">{formatCurrency(p.base_price)}</span>
+                        </p>
+                      </div>
                     </div>
                     <span className="text-xs text-destructive font-medium shrink-0">Unsold</span>
                   </div>
@@ -199,8 +203,13 @@ export default function UnsoldManager({
                     return (
                       <tr key={p.id} className="border-b border-border/30 last:border-0 hover:bg-muted/20">
                         <td className="p-3">
-                          <p className="font-medium text-foreground">{p.name}</p>
-                          <p className="text-[11px] text-muted-foreground">{getGenderLabel(p.gender)}</p>
+                          <div className="flex items-center gap-2.5">
+                            <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                            <div>
+                              <p className="font-medium text-foreground">{p.name}</p>
+                              <p className="text-[11px] text-muted-foreground">{getGenderLabel(p.gender)}</p>
+                            </div>
+                          </div>
                         </td>
                         <td className="p-3 text-muted-foreground">
                           {[p.category, ...tags].filter(Boolean).join(" · ") || "—"}
@@ -244,11 +253,14 @@ export default function UnsoldManager({
           <div className="md:hidden space-y-2.5">
             {allocatedPlayers.map((p) => (
               <div key={p.id} className="rounded-xl border border-accent/25 bg-accent/5 p-3.5 space-y-2.5">
-                <div>
-                  <p className="font-medium text-sm text-foreground">{p.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {getGenderLabel(p.gender)} · {getSlotLabel(p, slots)}
-                  </p>
+                <div className="flex items-center gap-2.5">
+                  <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                  <div className="min-w-0">
+                    <p className="font-medium text-sm text-foreground truncate">{p.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {getGenderLabel(p.gender)} · {getSlotLabel(p, slots)}
+                    </p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <select
@@ -289,7 +301,12 @@ export default function UnsoldManager({
               <tbody>
                 {allocatedPlayers.map((p) => (
                   <tr key={p.id} className="border-b border-border/30 last:border-0">
-                    <td className="p-2.5 font-medium text-foreground">{p.name}</td>
+                    <td className="p-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <PlayerPhoto src={p.image_url} name={p.name} size="xs" />
+                        <span className="font-medium text-foreground">{p.name}</span>
+                      </div>
+                    </td>
                     <td className="p-2.5 text-muted-foreground">{getGenderLabel(p.gender)}</td>
                     <td className="p-2.5 text-muted-foreground">{getSlotLabel(p, slots)}</td>
                     <td className="p-2.5">

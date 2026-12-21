@@ -11,6 +11,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Gavel, UserX } from "lucide-react";
+import PlayerPhoto from "@/components/auction/PlayerPhoto";
 import {
   computeTeamStats,
   formatCurrency,
@@ -67,18 +68,21 @@ export default function ManualSellPanel({
 
   return (
     <div className="scoreboard-border rounded-2xl p-4 sm:p-5 glow-green space-y-4">
-      <div className="space-y-1">
-        <p className="text-xs text-primary font-medium">
-          Now bidding · {getGenderLabel(activePlayer.gender)} · {getSlotLabel(activePlayer, slots)}
-        </p>
-        <h2 className="text-xl sm:text-2xl font-display font-bold text-foreground leading-tight">
-          {activePlayer.name}
-        </h2>
-        <p className="text-xs text-muted-foreground">
-          {activePlayer.category || "No role"} · Base{" "}
-          <span className="tabular-nums text-foreground/85">{formatCurrency(activePlayer.base_price)}</span>
-          {tags.length > 0 ? ` · ${tags.join(" · ")}` : ""}
-        </p>
+      <div className="flex items-center gap-3.5 sm:gap-4">
+        <PlayerPhoto src={activePlayer.image_url} name={activePlayer.name} size="lg" priority />
+        <div className="space-y-1 min-w-0">
+          <p className="text-xs text-primary font-medium">
+            Now bidding · {getGenderLabel(activePlayer.gender)} · {getSlotLabel(activePlayer, slots)}
+          </p>
+          <h2 className="text-xl sm:text-2xl font-display font-bold text-foreground leading-tight truncate">
+            {activePlayer.name}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            {activePlayer.category || "No role"} · Base{" "}
+            <span className="tabular-nums text-foreground/85">{formatCurrency(activePlayer.base_price)}</span>
+            {tags.length > 0 ? ` · ${tags.join(" · ")}` : ""}
+          </p>
+        </div>
       </div>
 
       {/* Manual custom bid & team selection */}

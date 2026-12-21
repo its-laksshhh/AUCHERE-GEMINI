@@ -1348,6 +1348,7 @@ export default function AdminRoom() {
       <PlayerFormDialog
         open={playerFormOpen}
         onOpenChange={setPlayerFormOpen}
+        roomId={roomId!}
         player={editingPlayer}
         defaultGender={formDefaultGender}
         defaultSlotId={formDefaultSlotId}
