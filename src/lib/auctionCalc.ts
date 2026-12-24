@@ -80,6 +80,38 @@ export function isAuctionPoolPlayer(player: Player): boolean {
   return player.status === "unsold" && !player.marked_unsold_at;
 }
 
+export type DistributionSource = "unsold" | "general" | "both";
+
+/**
+ * Returns deduplicated players eligible for random distribution.
+ * Strictly excludes sold, allocated, bidding, or already-assigned players.
+ */
+export function getDistributablePlayers(
+  players: Player[],
+  source: DistributionSource,
+  genderScope: "all" | "boys" | "girls" = "all"
+): Player[] {
+  const seen = new Set<string>();
+  const eligible: Player[] = [];
+  for (const p of players) {
+    if (seen.has(p.id)) continue;
+    if (p.status !== "unsold" || p.sold_to_team_id || p.allocated_to_team_id) continue;
+    if (genderScope !== "all" && p.gender !== genderScope) continue;
+    const inUnsold = isMarkedUnsold(p);
+    const inGeneral = !p.slot_id;
+    const matchesSource =
+      source === "unsold"
+        ? inUnsold
+        : source === "general"
+          ? inGeneral
+          : inUnsold || inGeneral;
+    if (!matchesSource) continue;
+    seen.add(p.id);
+    eligible.push(p);
+  }
+  return eligible;
+}
+
 export interface RandomAllocationProposal {
   player: Player;
   team: Team;

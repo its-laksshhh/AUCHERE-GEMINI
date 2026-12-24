@@ -22,6 +22,7 @@ interface Props {
   teams: Team[];
   showGenderFilter?: boolean;
   addButtonLabel?: string;
+  extraHeaderAction?: React.ReactNode;
   hasActivePlayer: boolean;
   busy: boolean;
   onAddPlayer: () => void;
@@ -71,6 +72,7 @@ export default function PlayerListSection({
   teams,
   showGenderFilter = true,
   addButtonLabel = "Add Player",
+  extraHeaderAction,
   hasActivePlayer,
   busy,
   onAddPlayer,
@@ -117,13 +119,16 @@ export default function PlayerListSection({
           <h2 className="font-display text-base text-foreground tracking-wide">{title}</h2>
           {subtitle && <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{subtitle}</p>}
         </div>
-        <Button
-          variant="neon"
-          onClick={onAddPlayer}
-          className="h-11 sm:h-9 w-full sm:w-auto text-sm sm:text-xs whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4 mr-1.5" /> {addButtonLabel}
-        </Button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+          {extraHeaderAction}
+          <Button
+            variant="neon"
+            onClick={onAddPlayer}
+            className="h-11 sm:h-9 w-full sm:w-auto text-sm sm:text-xs whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 mr-1.5" /> {addButtonLabel}
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}

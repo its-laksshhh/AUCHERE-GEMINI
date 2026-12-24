@@ -4,6 +4,15 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase, supabaseProjectRef } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
@@ -28,6 +37,7 @@ import {
   Menu,
   ChevronRight,
   Home,
+  Shuffle,
 } from "lucide-react";
 import PlayerCard from "@/components/auction/PlayerCard";
 import TeamPanel from "@/components/auction/TeamPanel";
@@ -39,11 +49,13 @@ import ManualSellPanel from "@/components/auction/admin/ManualSellPanel";
 import EditSoldPlayerDialog from "@/components/auction/admin/EditSoldPlayerDialog";
 import PlayerFormDialog, { type PlayerFormValues } from "@/components/auction/admin/PlayerFormDialog";
 import PlayerListSection from "@/components/auction/admin/PlayerListSection";
+import RandomDistributionDialog from "@/components/auction/admin/RandomDistributionDialog";
 import AuditLogPanel from "@/components/auction/admin/AuditLogPanel";
 import { useAuctionSounds } from "@/hooks/useAuctionSounds";
 import {
   computeTeamStats,
   formatCurrency,
+  getDistributablePlayers,
   getRpcErrorMessage,
   getSlotLabel,
   isAuctionPoolPlayer,
@@ -145,6 +157,11 @@ export default function AdminRoom() {
   // Budget editing
   const [editingBudgetTeamId, setEditingBudgetTeamId] = useState<string | null>(null);
   const [budgetInput, setBudgetInput] = useState("");
+  const [masterPurseInput, setMasterPurseInput] = useState("");
+  const [masterPurseError, setMasterPurseError] = useState<string | null>(null);
+  const [masterPurseConfirmOpen, setMasterPurseConfirmOpen] = useState(false);
+  const [masterPurseSaving, setMasterPurseSaving] = useState(false);
+  const [generalDistOpen, setGeneralDistOpen] = useState(false);
 
   // Live Auction player picker filters
   const [auctionSlotFilter, setAuctionSlotFilter] = useState<string>("all");
@@ -250,6 +267,10 @@ export default function AdminRoom() {
   const boysPlayers = useMemo(() => players.filter((p) => p.gender === "boys"), [players]);
   const girlsPlayers = useMemo(() => players.filter((p) => p.gender === "girls"), [players]);
   const generalPlayers = useMemo(() => players.filter((p) => !p.slot_id), [players]);
+  const generalEligibleCount = useMemo(
+    () => getDistributablePlayers(players, "general").length,
+    [players]
+  );
   const unsoldPlayers = useMemo(() => players.filter((p) => isMarkedUnsold(p)), [players]);
   const soldPlayers = useMemo(() => players.filter((p) => p.status === "sold"), [players]);
   const allocatedPlayers = useMemo(() => players.filter((p) => p.status === "allocated"), [players]);
@@ -563,6 +584,67 @@ export default function AdminRoom() {
       await fetchData();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleRequestMasterPurse = (e: React.FormEvent) => {
+    e.preventDefault();
+    setMasterPurseError(null);
+    const cleaned = masterPurseInput.trim();
+    if (!/^\d+$/.test(cleaned)) {
+      setMasterPurseError("Enter a whole number (0 or greater) in ₹L.");
+      return;
+    }
+    const parsed = Number(cleaned);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      setMasterPurseError("Purse amount cannot be negative.");
+      return;
+    }
+    if (teams.length === 0) {
+      setMasterPurseError("No teams exist in this room yet.");
+      return;
+    }
+    const blockingTeams = teams
+      .map((t) => ({ name: t.name, spent: computeTeamStats(t, players).totalSpent }))
+      .filter((item) => item.spent > parsed);
+    if (blockingTeams.length > 0) {
+      const list = blockingTeams.map((b) => `${b.name} (spent ${formatCurrency(b.spent)})`).join(", ");
+      setMasterPurseError(
+        `Cannot set all teams purse to ${formatCurrency(parsed)} because these teams have already spent more: ${list}`
+      );
+      return;
+    }
+    setMasterPurseConfirmOpen(true);
+  };
+
+  const handleConfirmMasterPurse = async () => {
+    if (!roomId) return;
+    const parsed = Number(masterPurseInput.trim());
+    if (!Number.isSafeInteger(parsed) || parsed < 0) return;
+    setMasterPurseSaving(true);
+    setMasterPurseError(null);
+    try {
+      const { data: updatedCount, error } = await supabase.rpc("update_all_team_budgets", {
+        p_room_id: roomId,
+        p_new_budget: parsed,
+      });
+      if (error) {
+        const rawMsg = error.message ?? "";
+        const msg =
+          error.code === "PGRST202" || rawMsg.toLowerCase().includes("update_all_team_budgets")
+            ? "Database update required: run supabase/migrations/20261224000000_general_slot_master_purse_zero_base.sql in your Supabase SQL Editor."
+            : getRpcErrorMessage(error, "Could not update all teams' purses");
+        setMasterPurseError(msg);
+        setMasterPurseConfirmOpen(false);
+        toast.error(msg);
+        return;
+      }
+      setMasterPurseConfirmOpen(false);
+      setMasterPurseInput("");
+      toast.success(`Updated purse to ${formatCurrency(parsed)} for ${updatedCount ?? teams.length} team(s)`);
+      await fetchData();
+    } finally {
+      setMasterPurseSaving(false);
     }
   };
 
@@ -1104,11 +1186,21 @@ export default function AdminRoom() {
           {activeSection === "general" && (
             <PlayerListSection
               title="General Slot"
-              subtitle="Players not yet assigned to a specific slot appear here automatically."
+              subtitle={`Players not assigned to a specific slot appear here. ${generalEligibleCount} unassigned player(s) ready for random distribution.`}
               players={generalPlayers}
               slots={slots}
               teams={teams}
               addButtonLabel="Add Player"
+              extraHeaderAction={
+                <Button
+                  variant="secondary"
+                  className="h-11 sm:h-9 w-full sm:w-auto text-sm sm:text-xs whitespace-nowrap shrink-0"
+                  disabled={generalEligibleCount === 0 || teams.length === 0 || busy}
+                  onClick={() => setGeneralDistOpen(true)}
+                >
+                  <Shuffle className="w-4 h-4 mr-1.5" /> Distribute Randomly
+                </Button>
+              }
               hasActivePlayer={Boolean(currentPlayer)}
               busy={busy}
               onAddPlayer={() => openAddPlayer("boys", null)}
@@ -1147,6 +1239,56 @@ export default function AdminRoom() {
                   Spending and remaining purse are calculated directly from sold players.
                 </p>
               </div>
+
+              {/* Master Purse Setting */}
+              <form
+                onSubmit={handleRequestMasterPurse}
+                className="scoreboard-border rounded-2xl p-4 sm:p-5 space-y-3"
+              >
+                <div>
+                  <h3 className="font-display text-sm text-foreground tracking-wide">
+                    Master Purse Setting
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Update the purse amount for all existing teams at once. Team names, players, and spent amounts stay unchanged.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                  <div className="flex-1 space-y-1">
+                    <Label htmlFor="master-purse-input" className="text-xs text-foreground/85">
+                      New Purse Amount (₹L)
+                    </Label>
+                    <Input
+                      id="master-purse-input"
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      step="1"
+                      value={masterPurseInput}
+                      onChange={(e) => {
+                        setMasterPurseInput(e.target.value);
+                        if (masterPurseError) setMasterPurseError(null);
+                      }}
+                      placeholder="e.g. 10000"
+                      className="h-11 sm:h-9 bg-muted border-border text-sm tabular-nums"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="neon"
+                    className="h-11 sm:h-9 whitespace-nowrap shrink-0"
+                    disabled={teams.length === 0 || busy || masterPurseSaving}
+                  >
+                    Apply to All Teams
+                  </Button>
+                </div>
+                {masterPurseError && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive flex items-start gap-2 leading-relaxed">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{masterPurseError}</span>
+                  </div>
+                )}
+              </form>
               {teams.length === 0 ? (
                 <div className="scoreboard-border rounded-2xl p-8 text-center text-sm text-muted-foreground">
                   No teams joined yet. Share code <strong className="font-mono text-foreground">{room.code}</strong> or tap Invite.
@@ -1367,6 +1509,53 @@ export default function AdminRoom() {
         allPlayers={players}
         onConfirm={handleEditSoldConfirm}
       />
+
+      {/* General Slot Random Distribution Dialog (reuses shared modal) */}
+      <RandomDistributionDialog
+        open={generalDistOpen}
+        onOpenChange={setGeneralDistOpen}
+        defaultSource="general"
+        players={players}
+        slots={slots}
+        teams={teams}
+        onConfirm={handleConfirmRandomAllocation}
+      />
+
+      {/* Master Purse Confirmation Dialog */}
+      <Dialog open={masterPurseConfirmOpen} onOpenChange={(open) => { if (!masterPurseSaving) setMasterPurseConfirmOpen(open); }}>
+        <DialogContent className="bg-card border-border w-[calc(100%-1.5rem)] max-w-md rounded-2xl p-5 sm:p-6">
+          <DialogHeader className="text-left">
+            <DialogTitle className="font-display text-base text-primary tracking-wide">
+              Confirm Master Purse Update
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              This will update the purse limit for all {teams.length} existing team{teams.length === 1 ? "" : "s"} to{" "}
+              <strong className="text-foreground tabular-nums">
+                {formatCurrency(Number(masterPurseInput || 0))}
+              </strong>
+              . Existing players, sales, and auction history will not be changed.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button
+              variant="ghost"
+              className="h-11 sm:h-9 w-full sm:w-auto"
+              disabled={masterPurseSaving}
+              onClick={() => setMasterPurseConfirmOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="neon"
+              className="h-11 sm:h-9 w-full sm:w-auto"
+              disabled={masterPurseSaving}
+              onClick={() => void handleConfirmMasterPurse()}
+            >
+              {masterPurseSaving ? "Updating..." : "Confirm & Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

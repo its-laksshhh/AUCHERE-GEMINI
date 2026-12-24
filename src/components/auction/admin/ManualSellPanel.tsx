@@ -53,7 +53,7 @@ export default function ManualSellPanel({
   }, [activePlayer.id, activePlayer.base_price, teams]);
 
   const parsedAmount = parseInt(bidAmount, 10);
-  const isValidAmount = /^\d+$/.test(bidAmount.trim()) && parsedAmount > 0;
+  const isValidAmount = /^\d+$/.test(bidAmount.trim()) && parsedAmount >= 0;
   const selectedTeam = teams.find((t) => t.id === selectedTeamId);
   const selectedStats = selectedTeam ? computeTeamStats(selectedTeam, allPlayers) : null;
   const exceedsBudget = Boolean(selectedStats && isValidAmount && parsedAmount > selectedStats.remainingBudget);
@@ -95,7 +95,7 @@ export default function ManualSellPanel({
             id="manual-bid-input"
             type="number"
             inputMode="numeric"
-            min="1"
+            min="0"
             step="1"
             value={bidAmount}
             onChange={(e) => setBidAmount(e.target.value)}

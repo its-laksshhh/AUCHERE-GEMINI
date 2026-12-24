@@ -442,6 +442,13 @@ export type Database = {
         }
         Returns: undefined
       }
+      update_all_team_budgets: {
+        Args: {
+          p_new_budget: number
+          p_room_id: string
+        }
+        Returns: number
+      }
       update_team_budget: {
         Args: {
           p_new_budget: number

@@ -51,7 +51,7 @@ export const CSV_FIELD_LEGEND: CsvFieldLegendItem[] = [
   {
     column: "base_price",
     required: true,
-    allowedValues: "Positive whole number in Lakhs (e.g. 200)",
+    allowedValues: "Non-negative whole number in Lakhs (e.g. 0 or 200)",
     aliases: "—",
     example: "200",
   },
@@ -385,12 +385,12 @@ export function validatePlayersCsv(
       errors.push("Missing required field: name");
     }
 
-    // Required: base_price (positive integer, never defaulted when blank)
+    // Required: base_price (non-negative integer, never defaulted when blank)
     let basePrice: number | null = null;
     if (!raw.base_price) {
       errors.push("Missing required field: base_price");
-    } else if (!/^\d+$/.test(raw.base_price) || Number(raw.base_price) <= 0) {
-      errors.push(`Invalid base_price "${raw.base_price}" (must be a positive whole number)`);
+    } else if (!/^\d+$/.test(raw.base_price) || Number(raw.base_price) < 0) {
+      errors.push(`Invalid base_price "${raw.base_price}" (must be 0 or a positive whole number)`);
     } else {
       basePrice = Number(raw.base_price);
     }

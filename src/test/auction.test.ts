@@ -8,6 +8,7 @@ import {
 import {
   buildRandomAllocation,
   computeTeamStats,
+  getDistributablePlayers,
   type Player,
   type Team,
 } from "@/lib/auctionCalc";
@@ -171,5 +172,43 @@ describe("Auction calculations & even random allocation", () => {
     for (const p of proposals) counts.set(p.team.id, (counts.get(p.team.id) ?? 0) + 1);
     const vals = Array.from(counts.values());
     expect(Math.max(...vals) - Math.min(...vals)).toBeLessThanOrEqual(1);
+  });
+
+  it("filters and deduplicates General Slot and Unsold players without reusing assigned players", () => {
+    const players = [
+      makePlayer({ id: "g1", name: "Gen Pool", slot_id: null, marked_unsold_at: null }),
+      makePlayer({ id: "g2", name: "Gen Unsold", slot_id: null, marked_unsold_at: "2026-12-24T00:00:00Z" }),
+      makePlayer({ id: "s1", name: "Slot Unsold", slot_id: "slot-1", marked_unsold_at: "2026-12-24T00:00:00Z" }),
+      makePlayer({ id: "s2", name: "Slot Sold", slot_id: null, status: "sold", sold_to_team_id: "t1", sold_price: 200 }),
+      makePlayer({ id: "a1", name: "Already Allocated", slot_id: null, status: "allocated", allocated_to_team_id: "t2" }),
+      makePlayer({ id: "b1", name: "Currently Bidding", slot_id: null, status: "bidding" }),
+    ];
+
+    expect(getDistributablePlayers(players, "general").map((p) => p.id)).toEqual(["g1", "g2"]);
+    expect(getDistributablePlayers(players, "unsold").map((p) => p.id)).toEqual(["g2", "s1"]);
+    expect(getDistributablePlayers(players, "both").map((p) => p.id)).toEqual(["g1", "g2", "s1"]);
+  });
+
+  it("allows base_price = 0 in CSV and rejects negative base_price, keeping ₹0 sale math exact", () => {
+    const csv = [
+      CSV_HEADERS.join(","),
+      "Free Player,Batsman,0,,,,,,",
+      "Negative Player,Bowler,-10,,,,,,",
+    ].join("\n");
+
+    const res = validatePlayersCsv(csv, "boys", new Set());
+    expect(res.valid).toBe(1);
+    expect(res.invalid).toBe(1);
+    expect(res.rows[0].data?.base_price).toBe(0);
+    expect(res.rows[1].errors.some((e) => e.includes("base_price"))).toBe(true);
+
+    const team = makeTeam("t1", "Team 1", 1000);
+    const stats = computeTeamStats(team, [
+      makePlayer({ id: "p0", status: "sold", sold_to_team_id: "t1", base_price: 0, sold_price: 0 }),
+      makePlayer({ id: "p1", status: "sold", sold_to_team_id: "t1", base_price: 200, sold_price: 400 }),
+    ]);
+    expect(stats.totalSpent).toBe(400);
+    expect(stats.remainingBudget).toBe(600);
+    expect(stats.soldPlayers).toHaveLength(2);
   });
 });

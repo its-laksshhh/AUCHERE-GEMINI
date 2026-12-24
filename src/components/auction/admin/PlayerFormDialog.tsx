@@ -250,12 +250,12 @@ export default function PlayerFormDialog({
       return;
     }
     if (!/^\d+$/.test(cleanedPrice)) {
-      setFormError("Base price must be a whole number (e.g. 200).");
+      setFormError("Base price must be a whole number (e.g. 0 or 200).");
       return;
     }
     const parsedPrice = Number(cleanedPrice);
-    if (!Number.isSafeInteger(parsedPrice) || parsedPrice <= 0) {
-      setFormError("Base price must be greater than 0.");
+    if (!Number.isSafeInteger(parsedPrice) || parsedPrice < 0) {
+      setFormError("Base price cannot be negative.");
       return;
     }
 
@@ -410,11 +410,11 @@ export default function PlayerFormDialog({
                 id="player-price"
                 type="number"
                 inputMode="numeric"
-                min="1"
+                min="0"
                 step="1"
                 value={basePrice}
                 onChange={(e) => { setBasePrice(e.target.value); if (formError) setFormError(null); }}
-                placeholder="200"
+                placeholder="0"
                 className="bg-muted border-border h-11 text-sm font-medium tabular-nums"
               />
             </div>

@@ -45,7 +45,7 @@ export default function EditSoldPlayerDialog({
   if (!player) return null;
 
   const parsedAmount = parseInt(amount, 10);
-  const isValidAmount = /^\d+$/.test(amount.trim()) && parsedAmount > 0;
+  const isValidAmount = /^\d+$/.test(amount.trim()) && parsedAmount >= 0;
   const oldTeam = teams.find((t) => t.id === player.sold_to_team_id);
   const newTeam = teams.find((t) => t.id === teamId);
 
@@ -116,7 +116,7 @@ export default function EditSoldPlayerDialog({
             <Input
               type="number"
               inputMode="numeric"
-              min="1"
+              min="0"
               step="1"
               value={amount}
               onChange={(e) => { setAmount(e.target.value); setConfirmStep(false); }}
